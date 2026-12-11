@@ -58,3 +58,11 @@ class DecisionInput(InputModel):
 class CompletionInput(InputModel):
     version: int = Field(ge=1, strict=True)
     completed: bool = Field(strict=True)
+
+
+class ManualAssignmentInput(InputModel):
+    lesson_id: Identifier
+    text: Text
+    subgroups: list[Annotated[int, Field(strict=True, ge=1, le=100)]] = Field(
+        default_factory=list, max_length=100
+    )
