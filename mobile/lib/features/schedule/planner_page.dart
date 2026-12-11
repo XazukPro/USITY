@@ -17,7 +17,9 @@ class PlannerPage extends StatefulWidget {
     required this.plan,
     this.initialDay,
     this.onMaterials,
+    this.manualHomework,
   });
+  final ManualHomeworkConfig? manualHomework;
   final DateTime? initialDay;
   final ValueChanged<String>? onMaterials;
   final DateTime today;
@@ -103,6 +105,7 @@ class _PlannerPageState extends State<PlannerPage> {
         lesson: l,
         plan: widget.plan,
         onMaterials: widget.onMaterials,
+        manualHomework: widget.manualHomework,
       ),
     ),
   );

@@ -1,12 +1,83 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:usity/data/usity_api.dart';
 import 'package:usity/features/account/account_page.dart';
 
 void main() {
+  testWidgets('a lost code response still allows login and joining', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final paths = <String>[];
+    final token = '12345678-abcd-4321-aaaa-123456789abc.${'a' * 64}';
+    var joined = false;
+    UsityApi api(String session) => UsityApi(
+      baseUrl: 'https://example.test',
+      token: session,
+      client: MockClient((request) async {
+        paths.add(request.url.path);
+        if (request.url.path == '/auth/code') {
+          throw http.ClientException('connection lost');
+        }
+        if (request.url.path == '/auth/verify') {
+          expect(jsonDecode(request.body)['code'], '123456');
+          return http.Response('{"token":"session"}', 200);
+        }
+        expect(request.headers['Authorization'], 'Bearer session');
+        if (request.url.path == '/account/join') {
+          expect(jsonDecode(request.body)['invite'], token);
+          joined = true;
+          return http.Response('{}', 200);
+        }
+          return http.Response(
+          jsonEncode({
+            'email': 'student@example.test',
+            'group_id': joined ? 'group' : null,
+            'group_name': joined ? 'Тестовая группа' : null,
+            'role': joined ? 'student' : null,
+            'subjects': [],
+          }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AccountPage(baseUrl: 'https://example.test', apiFactory: api),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextField).first,
+      'student@example.test',
+    );
+    await tester.tap(find.text('Получить код'));
+    await tester.pumpAndSettle();
+    expect(find.text('Письмо пришло — ввести код'), findsOneWidget);
+    await tester.tap(find.text('Письмо пришло — ввести код'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '123456');
+    await tester.tap(find.text('Войти'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'usity://join/$token');
+    await tester.tap(find.text('Вступить в группу'));
+    await tester.pumpAndSettle();
+    expect(find.text('Тестовая группа'), findsOneWidget);
+    expect(paths, [
+      '/auth/code',
+      '/auth/verify',
+      '/account',
+      '/account',
+      '/account/join',
+      '/account',
+    ]);
+  });
   test('accepts only the installed-app invitation format', () {
     final token = '12345678-abcd-4321-aaaa-123456789abc.${'a' * 64}';
     expect(invitationToken(' usity://join/$token '), token);

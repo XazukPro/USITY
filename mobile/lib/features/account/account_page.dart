@@ -33,8 +33,10 @@ String? invitationToken(String text) {
 }
 
 class AccountPage extends StatefulWidget {
-  const AccountPage({super.key, required this.baseUrl});
+  const AccountPage({super.key, required this.baseUrl, this.apiFactory});
   final String baseUrl;
+  @visibleForTesting
+  final UsityApi Function(String token)? apiFactory;
   @override
   State<AccountPage> createState() => _AccountState();
 }
@@ -50,6 +52,7 @@ class _AccountState extends State<AccountPage> {
   late UsityApi api;
   Map<String, dynamic>? profile;
   bool sent = false, busy = true;
+  bool codeMayHaveBeenSent = false;
   String? problem;
   GroupSetup? draft;
 
@@ -62,6 +65,7 @@ class _AccountState extends State<AccountPage> {
   }
 
   UsityApi client(String token) =>
+      widget.apiFactory?.call(token) ??
       UsityApi(baseUrl: widget.baseUrl, token: token);
   void readInvite(Uri uri) {
     if (mounted && invitationToken(uri.toString()) != null) {
@@ -120,6 +124,7 @@ class _AccountState extends State<AccountPage> {
     api = client('');
     profile = null;
     sent = false;
+    codeMayHaveBeenSent = false;
     draft = null;
     code.clear();
     await storage.delete(key: key);
@@ -155,9 +160,15 @@ class _AccountState extends State<AccountPage> {
   }
 
   Future<void> send() async {
-    await api.requestCode(email.text.trim());
+    try {
+      await api.requestCode(email.text.trim());
+    } on ApiException catch (e) {
+      if (e.status == 0 && mounted) codeMayHaveBeenSent = true;
+      rethrow;
+    }
     if (mounted) {
       sent = true;
+      codeMayHaveBeenSent = false;
       code.clear();
     }
   }
@@ -275,6 +286,7 @@ class _AccountState extends State<AccountPage> {
                   enabled: !busy,
                   keyboardType: TextInputType.emailAddress,
                   autocorrect: false,
+                  onChanged: (_) => setState(() => codeMayHaveBeenSent = false),
                   decoration: const InputDecoration(
                     labelText: 'Электронная почта',
                     hintText: 'student@example.test',
@@ -296,6 +308,16 @@ class _AccountState extends State<AccountPage> {
               ],
               const SizedBox(height: Metrics.space4),
               button(sent ? 'Войти' : 'Получить код', sent ? verify : send),
+              if (!sent && codeMayHaveBeenSent)
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => setState(() {
+                          sent = true;
+                          problem = null;
+                        }),
+                  child: const Text('Письмо пришло — ввести код'),
+                ),
               if (sent) ...[
                 TextButton(
                   onPressed: busy ? null : () => run(send),

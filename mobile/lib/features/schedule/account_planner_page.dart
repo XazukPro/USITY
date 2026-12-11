@@ -11,6 +11,7 @@ import '../materials/live_materials.dart';
 import '../review/review_page.dart';
 import 'demo_tasks.dart';
 import 'planner_page.dart';
+import 'lesson_detail.dart';
 
 class AccountPlannerPage extends StatefulWidget {
   const AccountPlannerPage({
@@ -224,6 +225,14 @@ class _AccountPlannerState extends State<AccountPlannerPage>
     }
     final snap = p.snapshot;
     final canReview = snap?.canReview ?? false;
+    final manualHomework = canReview
+        ? ManualHomeworkConfig(
+            api: widget.api,
+            groupId: group,
+            subjectGroupCounts: snap!.subjectGroupCounts,
+            onCreated: () => unawaited(sync()),
+          )
+        : null;
     final conflicts = p.conflicts.isNotEmpty;
     final message = conflicts
         ? 'Задача изменена на другом устройстве'
@@ -274,8 +283,13 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                     today: DateTime.now(),
                     plan: p,
                     onMaterials: openMaterials,
+                    manualHomework: manualHomework,
                   ),
-                  DemoTasks(plan: p, onMaterials: openMaterials),
+                  DemoTasks(
+                    plan: p,
+                    onMaterials: openMaterials,
+                    manualHomework: manualHomework,
+                  ),
                   if (tab == 2) materials() else const SizedBox.shrink(),
                   SettingsPage(
                     pending: snap?.pendingReviewCount ?? 0,

@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from sqlalchemy import exists, func, select, update
@@ -26,7 +27,12 @@ from app.models import (
     utc_now,
 )
 from app.proposal_review import install_proposal_review
-from app.schemas import CompletionInput, DecisionInput, LessonInput
+from app.schemas import (
+    CompletionInput,
+    DecisionInput,
+    LessonInput,
+    ManualAssignmentInput,
+)
 from app.telegram import ConnectionDenied, connection_status, issue_connect_code
 
 
@@ -247,6 +253,48 @@ def create_app(database_url, *, login_mail=None):
             )
         db.commit()
         return {"status": status, "assignment_id": assignment_id}
+
+    @app.post("/groups/{group_id}/assignments/manual", status_code=201)
+    def create_manual_assignment(
+        group_id: str, body: ManualAssignmentInput, db: DB, member: Member
+    ):
+        require_group(member, group_id, admin=True)
+        lesson = db.scalar(
+            select(Lesson)
+            .where(Lesson.id == body.lesson_id, Lesson.group_id == group_id)
+            .with_for_update()
+        )
+        if lesson is None:
+            raise HTTPException(404, "Пара не найдена")
+        if lesson.starts_at <= utc_now():
+            raise HTTPException(422, "Выберите будущую пару")
+        audience = assignment_audience(db, lesson, body.subgroups)
+        draft = Draft(
+            group_id=group_id,
+            event_id="manual-" + uuid4().hex,
+            text=body.text,
+            source_context={"messages": []},
+            model_output={"kind": "manual"},
+            model_version="manual",
+            prompt_version="manual",
+            status="approved",
+            decided_by=member.user_id,
+            decided_at=utc_now(),
+            human_output=body.model_dump(),
+        )
+        db.add(draft)
+        db.flush()
+        assignment = Assignment(
+            group_id=group_id, lesson_id=lesson.id, draft_id=draft.id, text=body.text
+        )
+        db.add(assignment)
+        db.flush()
+        db.add_all(
+            AssignmentSubgroup(assignment_id=assignment.id, subgroup=g)
+            for g in audience
+        )
+        db.commit()
+        return {"assignment_id": assignment.id}
 
     @app.get("/groups/{group_id}/assignments")
     def assignments(
