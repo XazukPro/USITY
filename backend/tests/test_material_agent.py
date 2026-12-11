@@ -84,7 +84,10 @@ def test_rejects_oversized_attachment():
         file_name="lecture.pdf",
     )
     oversized = EventBundle(
-        **{**oversized.__dict__, "messages": (SourceMessage(**{**message.__dict__, "attachments": (bad,)}),)}
+        **{
+            **oversized.__dict__,
+            "messages": (SourceMessage(**{**message.__dict__, "attachments": (bad,)}),),
+        }
     )
 
     with pytest.raises(ValueError, match="attachment"):
@@ -107,3 +110,23 @@ def test_rejects_oversized_attachment():
             ),
         )
 
+
+def test_text_without_attachments_does_not_invent_material():
+    source = bundle()
+    message = source.messages[0]
+    plain = EventBundle(
+        **{
+            **source.__dict__,
+            "messages": (SourceMessage(**{**message.__dict__, "attachments": ()}),),
+        }
+    )
+
+    class UnexpectedCall:
+        model_name = "test"
+
+        def complete(self, *_):
+            raise AssertionError("No attachment: model must not be called")
+
+    result = run_material_proposal(plain, UnexpectedCall())
+    assert result.status == "not_found"
+    assert not result.proposals

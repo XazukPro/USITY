@@ -83,7 +83,7 @@ def test_noise_does_not_create_review_and_topic_filter_precedes_agents(setup):
     )
     assert provider.calls == 0
     assert enqueue(setup, provider, text="Привет") == [None]
-    assert provider.calls == 5
+    assert provider.calls == 4
 
 
 def test_model_failure_is_reviewable_not_silent_noise(setup):
@@ -95,7 +95,11 @@ def test_model_failure_is_reviewable_not_silent_noise(setup):
     result = enqueue(setup, Failed())
     with Session(setup["engine"]) as db:
         draft = db.get(Draft, result[0])
-        assert all(run["status"] == "error" for run in draft.proposal_set["runs"])
+        assert all(
+            run["status"]
+            == ("not_found" if run["agent_id"] == "material_proposal" else "error")
+            for run in draft.proposal_set["runs"]
+        )
         assert draft.proposal_set["summary"]["state"] == "needs_review"
     response = setup["client"].post(
         f"/groups/{setup['group']}/review/{result[0]}/decision",
@@ -340,7 +344,7 @@ def test_waiting_draft_is_completed_without_duplication_and_published_only_by_ad
                 assert summary["state"] == "ready"
                 assert draft.text == "Решить: стр. 20, № 4, 5"
                 assert [m["id"] for m in draft.source_context["messages"]] == [10, 11]
-    assert provider.calls == 10
+    assert provider.calls == 8
     assert (
         process_ready_messages(s["engine"], provider, "fixture", five_agents=True) == []
     )

@@ -30,6 +30,10 @@ def run_material_proposal(bundle: EventBundle, llm: LlmProvider) -> AgentRun:
         for item in message.attachments
         if item.kind in _ALLOWED_KINDS
     }
+    if not attachments:
+        return AgentRun.not_found(
+            AGENT_ID, getattr(llm, "model_name", "unknown"), PROMPT_VERSION, None
+        )
     context = {
         "messages": [
             {
