@@ -22,3 +22,7 @@ The bot is disabled by default (`--profile bot` activates it) to prevent two pol
 4. Verify bot token handover, GigaChat requests, isolation, physical phone access, runtime memory and monitoring before inviting students.
 
 Do not start or migrate the existing local test database with these instructions. Deploying does not merge PR #40 into main; this branch is based on that integration commit.
+
+## VPS GigaChat CA — 11 декабря 2026
+
+На текущем VPS корневой сертификат размещён в `/etc/usity/gigachat-root.pem`, а параметры монтирования — в `/etc/usity/compose-gigachat.yaml`. Для любых Compose-команд, пересоздающих бот, обязательно добавляйте `-f /etc/usity/compose-gigachat.yaml` после `-f deploy/compose.yaml`: без этого бот потеряет доверенный сертификат GigaChat. Доверие добавляется только к SSL-контексту GigaChat, проверка TLS включена.
