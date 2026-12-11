@@ -21,6 +21,7 @@ from app.models import (
     TelegramConnectCode,
     TelegramInbox,
     TelegramIntegration,
+    TelegramPhoto,
     utc_now,
 )
 
@@ -120,6 +121,10 @@ def disconnect_topic(engine, chat_id: str, topic_id: str, user_id: str) -> bool:
         db.execute(
             delete(TelegramInbox).where(TelegramInbox.group_id == integration.group_id)
         )
+        db.execute(delete(TelegramPhoto).where(
+            TelegramPhoto.group_id == integration.group_id,
+            TelegramPhoto.image.is_(None),
+        ))
         db.delete(integration)
     return True
 
@@ -181,6 +186,101 @@ def queue_text_message(
     return True
 
 
+
+def queue_photo_message(engine, chat_id, topic_id, message_id, caption, sent_at, file_id, size_bytes):
+    from app.photo_ocr import MAX_PHOTO_BYTES
+
+    if (type(message_id) is not int or message_id <= 0 or not isinstance(caption, str)
+        or len(caption) > 20000 or caption.lstrip().startswith("/")
+        or sent_at.tzinfo is None or sent_at.utcoffset() is None
+        or not isinstance(file_id, str) or not 0 < len(file_id) <= 512
+        or type(size_bytes) is not int or not 0 < size_bytes <= MAX_PHOTO_BYTES):
+        return False
+    with Session(engine) as db, db.begin():
+        integration = db.scalar(select(TelegramIntegration).where(
+            TelegramIntegration.chat_id == chat_id, TelegramIntegration.topic_id == topic_id
+        ).with_for_update())
+        if integration is None:
+            return False
+        insert = pg_insert if engine.dialect.name == "postgresql" else sqlite_insert
+        result = db.execute(insert(TelegramInbox).values(
+            chat_id=chat_id, topic_id=topic_id, message_id=message_id,
+            group_id=integration.group_id, text=caption, sent_at=sent_at,
+            received_at=utc_now(),
+        ).on_conflict_do_nothing(index_elements=["chat_id", "topic_id", "message_id"]))
+        if result.rowcount:
+            db.add(TelegramPhoto(chat_id=chat_id, topic_id=topic_id,
+                message_id=message_id, group_id=integration.group_id,
+                file_id=file_id, size_bytes=size_bytes, attempts=0, failed=False))
+    return True
+
+
+def _prepare_photos(engine, integration, chunk, downloader, ocr):
+    from io import BytesIO
+
+    from app.agents.contracts import Attachment, SourceMessage
+    from app.agents.contracts import EventBundle as PhotoBundle
+    from app.ingestion import check_source
+    from app.photo_ocr import PhotoOcrError, prepare_photo_ocr
+    from app.yandex_ocr import OcrRemoteError
+
+    for row in chunk:
+        key = (row.chat_id, row.topic_id, row.message_id)
+        with Session(engine) as db:
+            photo = db.get(TelegramPhoto, key)
+            if photo is None:
+                continue
+            if photo.ocr_raw is not None:
+                continue
+            if photo.failed or (photo.retry_at and photo.retry_at > utc_now()) or not downloader or not ocr:
+                return False
+            file_id, size, stored_image = photo.file_id, photo.size_bytes, photo.image
+        attachment = Attachment(str(row.message_id), "photo", size, "image/jpeg")
+        message = SourceMessage(row.message_id, row.chat_id, row.topic_id, row.text,
+                                row.sent_at.isoformat(), attachments=(attachment,))
+        bundle = PhotoBundle(integration.group_id, row.chat_id, row.topic_id,
+                             integration.chat_id, integration.topic_id, (message,))
+        def check(value):
+            with Session(engine) as db:
+                check_source(db, value, value.chat_id)
+        class PersistOriginal:
+            def recognize(self, image, mime_type, bound_bundle=bundle, bound_key=key):
+                with Session(engine) as db, db.begin():
+                    check_source(db, bound_bundle, bound_bundle.chat_id, lock=True)
+                    current = db.get(TelegramPhoto, bound_key, with_for_update=True)
+                    if current is None:
+                        raise SourceNotConnected("Источник отключен")
+                    if current.image is None:
+                        current.image = image
+                return ocr.recognize(image, mime_type)
+
+        try:
+            prepared = prepare_photo_ocr(bundle, row.message_id, attachment.id,
+                check_source=check,
+                open_download=(lambda image=stored_image: BytesIO(image)) if stored_image is not None else (lambda identifier=file_id: downloader.open(identifier)),
+                ocr=PersistOriginal())
+        except (PhotoOcrError, OcrRemoteError) as exc:
+            with Session(engine) as db, db.begin():
+                check_source(db, bundle, bundle.chat_id, lock=True)
+                current = db.get(TelegramPhoto, key, with_for_update=True)
+                if current is not None and current.ocr_raw is None:
+                    current.attempts += 1
+                    current.failed = not isinstance(exc, OcrRemoteError) or not exc.retryable
+                    if not current.failed:
+                        current.retry_at = utc_now() + timedelta(seconds=min(3600, 5 * (2 ** min(current.attempts, 10))))
+            return False
+        with Session(engine) as db, db.begin():
+            check_source(db, bundle, bundle.chat_id, lock=True)
+            current = db.get(TelegramPhoto, key, with_for_update=True)
+            if current is None:
+                raise SourceNotConnected("Источник отключен")
+            if current.ocr_raw is None:
+                current.image = prepared.image
+                current.ocr_raw = prepared.bundle.messages[0].ocr_raw
+                current.ocr_model = "yandex:" + getattr(ocr, "model", "unknown")
+                current.retry_at = None
+    return True
+
 def _ready_bundles(rows, cutoff):
     """Keep nearby messages together; wait until the latest message is quiet."""
     pending = []
@@ -198,7 +298,7 @@ def _ready_bundles(rows, cutoff):
 
 
 def process_ready_messages(
-    engine, provider, model_version: str, *, five_agents=False
+    engine, provider, model_version: str, *, five_agents=False, downloader=None, ocr=None
 ) -> list[str | None]:
     """Called by the bot worker; a failed model call leaves messages for retry."""
     cutoff = utc_now() - QUIET_PERIOD
@@ -244,6 +344,12 @@ def process_ready_messages(
         for row in pending:
             by_event.setdefault(row.event_id, []).append(row)
         for event_id, chunk in by_event.items():
+            if not five_agents:
+                with Session(engine) as db:
+                    if any(db.get(TelegramPhoto, (r.chat_id, r.topic_id, r.message_id)) is not None for r in chunk):
+                        continue
+            if not _prepare_photos(engine, integration, chunk, downloader, ocr):
+                continue
             bundle = EventBundle(
                 group_id=integration.group_id,
                 topic_id=integration.topic_id,

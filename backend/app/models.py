@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -87,6 +88,22 @@ class TelegramInbox(Base):
     received_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
     event_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
     processed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class TelegramPhoto(Base):
+    __tablename__ = "telegram_photos"
+    chat_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    topic_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    message_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    group_id: Mapped[str] = mapped_column(ForeignKey("study_groups.id"), index=True)
+    file_id: Mapped[str] = mapped_column(String(512))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    image: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    ocr_raw: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ocr_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    retry_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    failed: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class IngestedEvent(Base):

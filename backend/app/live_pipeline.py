@@ -21,6 +21,7 @@ from app.models import (
     IngestedEvent,
     Lesson,
     LessonDetails,
+    TelegramPhoto,
     utc_now,
 )
 
@@ -87,7 +88,9 @@ def _summary(runs, bundle):
         if homework and not missing and not errors and not uncertain
         else "needs_review"
     )
-    if not homework and not actions and not errors:
+    if not homework and not actions and not errors and not any(
+        a.kind == "photo" for m in bundle.messages for a in m.attachments
+    ):
         state = "no_action"
     return {
         "state": state,
@@ -265,6 +268,12 @@ def process_bundle(engine, integration, event_id, chunk, provider):
         previous_id = previous.id if previous else None
         previous_version = previous.version if previous else None
         old_messages = previous.source_context["messages"] if previous else []
+        photos = {p.message_id: p for p in db.scalars(select(TelegramPhoto).where(
+            TelegramPhoto.group_id == integration.group_id,
+            TelegramPhoto.chat_id == integration.chat_id,
+            TelegramPhoto.topic_id == integration.topic_id,
+            TelegramPhoto.message_id.in_(input_ids),
+        ))}
         categories = tuple(
             {"id": name, "name": name}
             for name in sorted(
@@ -286,7 +295,9 @@ def process_bundle(engine, integration, event_id, chunk, provider):
             topic_id=integration.topic_id,
             text=m["text"],
             sent_at=m["sent_at"],
-            attachments=_links(m["id"], m["text"]),
+            ocr_raw=m.get("ocr_raw"),
+            ocr_corrected=m.get("ocr_corrected"),
+            attachments=tuple(Attachment(**a) for a in m.get("attachments", [])) or _links(m["id"], m["text"]),
         )
         for m in old_messages
     ]
@@ -298,7 +309,10 @@ def process_bundle(engine, integration, event_id, chunk, provider):
             row.topic_id,
             row.text,
             row.sent_at.isoformat(),
-            attachments=_links(row.message_id, row.text),
+            ocr_raw=photos[row.message_id].ocr_raw if row.message_id in photos else None,
+            attachments=_links(row.message_id, row.text) + ((Attachment(
+                id=str(row.message_id), kind="photo", size_bytes=photos[row.message_id].size_bytes,
+                mime_type="image/jpeg"),) if row.message_id in photos else ()) ,
         )
         for row in chunk
         if row.message_id not in old_ids
