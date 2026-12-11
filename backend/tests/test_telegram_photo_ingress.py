@@ -27,26 +27,67 @@ class Download:
 
 def connect(setup):
     with setup["engine"].begin() as db:
-        db.execute(TelegramIntegration.__table__.insert(), {
-            "group_id": setup["group"], "chat_id": "chat", "topic_id": "topic",
-            "owner_telegram_id": "owner",
-        })
+        db.execute(
+            TelegramIntegration.__table__.insert(),
+            {
+                "group_id": setup["group"],
+                "chat_id": "chat",
+                "topic_id": "topic",
+                "owner_telegram_id": "owner",
+            },
+        )
 
 
 def enqueue(setup):
-    result = queue_photo_message(setup["engine"], "chat", "topic", 100, "Подпись", utc_now(), "fixture-file", len(PHOTO))
+    result = queue_photo_message(
+        setup["engine"],
+        "chat",
+        "topic",
+        100,
+        "Подпись",
+        utc_now(),
+        "fixture-file",
+        len(PHOTO),
+    )
     with setup["engine"].begin() as db:
-        db.execute(update(TelegramInbox).values(received_at=utc_now() - timedelta(minutes=1)))
+        db.execute(
+            update(TelegramInbox).values(received_at=utc_now() - timedelta(minutes=1))
+        )
     return result
 
 
+class PrivateStore:
+    def __init__(self):
+        self.objects = {}
+
+    def put(self, key, stream, mime):
+        assert mime == "image/jpeg"
+        self.objects[key] = stream.read()
+
+    def open(self, key):
+        return BytesIO(self.objects[key])
+
+    def delete(self, key):
+        self.objects.pop(key, None)
+
+
 def process(setup, downloader, ocr):
-    return process_ready_messages(setup["engine"], Provider(), "fixture", five_agents=True, downloader=downloader, ocr=ocr)
+    return process_ready_messages(
+        setup["engine"],
+        Provider(),
+        "fixture",
+        five_agents=True,
+        downloader=downloader,
+        ocr=ocr,
+        photo_storage=setup.setdefault("photo_storage", PrivateStore()),
+    )
 
 
 def test_photo_preserved_and_sent_to_review_only_once(setup):
     connect(setup)
-    assert not queue_photo_message(setup["engine"], "chat", "other", 1, "", utc_now(), "fixture-file", len(PHOTO))
+    assert not queue_photo_message(
+        setup["engine"], "chat", "other", 1, "", utc_now(), "fixture-file", len(PHOTO)
+    )
     assert enqueue(setup)
     assert enqueue(setup)
     download, ocr = Download(), Mock(model="page")
@@ -56,7 +97,10 @@ def test_photo_preserved_and_sent_to_review_only_once(setup):
     with Session(setup["engine"]) as db:
         photo = db.get(TelegramPhoto, ("chat", "topic", 100))
         draft = db.get(Draft, result[0])
-        assert photo.image == PHOTO and photo.ocr_raw == "синтетический текст"
+        assert (
+            setup["photo_storage"].objects[photo.blob_key] == PHOTO
+            and photo.ocr_raw == "синтетический текст"
+        )
         assert photo.ocr_model == "yandex:page"
         assert draft.source_context["messages"][0]["ocr_raw"] == "синтетический текст"
         assert draft.source_context["messages"][0]["attachments"][0]["kind"] == "photo"
@@ -73,11 +117,17 @@ def test_transient_ocr_failure_saves_original_and_retries_without_download(setup
     assert process(setup, download, ocr) == []
     with Session(setup["engine"]) as db:
         photo = db.get(TelegramPhoto, ("chat", "topic", 100))
-        assert photo.image == PHOTO and photo.ocr_raw is None and photo.attempts == 1
+        assert (
+            setup["photo_storage"].objects[photo.blob_key] == PHOTO
+            and photo.ocr_raw is None
+            and photo.attempts == 1
+        )
         assert photo.retry_at > utc_now() and not photo.failed
     assert process(setup, download, ocr) == []
     with setup["engine"].begin() as db:
-        db.execute(update(TelegramPhoto).values(retry_at=utc_now() - timedelta(seconds=1)))
+        db.execute(
+            update(TelegramPhoto).values(retry_at=utc_now() - timedelta(seconds=1))
+        )
     assert len(process(setup, download, ocr)) == 1
     assert download.calls == 1 and ocr.recognize.call_count == 2
 
@@ -86,16 +136,81 @@ def test_disconnect_during_ocr_prevents_persisting_ocr(setup):
     connect(setup)
     enqueue(setup)
     download, ocr = Download(), Mock(model="page")
+
     def disconnect(*_):
         assert disconnect_topic(setup["engine"], "chat", "topic", "owner")
         return "ignored"
+
     ocr.recognize.side_effect = disconnect
     import pytest
 
     from app.ingestion import SourceNotConnected
+
     with pytest.raises(SourceNotConnected):
         process(setup, download, ocr)
     with Session(setup["engine"]) as db:
         photo = db.get(TelegramPhoto, ("chat", "topic", 100))
-        assert photo.image == PHOTO and photo.ocr_raw is None
+        assert (
+            setup["photo_storage"].objects[photo.blob_key] == PHOTO
+            and photo.ocr_raw is None
+        )
         assert db.get(TelegramInbox, ("chat", "topic", 100)) is None
+
+
+def test_permanent_ocr_error_keeps_photo_in_review(setup):
+    connect(setup)
+    enqueue(setup)
+    download, ocr = Download(), Mock(model="page")
+    ocr.recognize.side_effect = OcrRemoteError(False)
+    result = process(setup, download, ocr)
+    assert len(result) == 1 and result[0]
+    with Session(setup["engine"]) as db:
+        photo = db.get(TelegramPhoto, ("chat", "topic", 100))
+        draft = db.get(Draft, result[0])
+        assert photo.failed and photo.blob_key
+        assert draft.proposal_set["summary"]["state"] == "needs_review"
+        assert "photo_ocr" in draft.proposal_set["summary"]["missing_fields"]
+
+
+def test_failed_photo_upload_leaves_cleanup_intent(setup):
+    import pytest
+    from sqlalchemy import select
+
+    from app.material_library import BlobCleanup
+
+    connect(setup)
+    enqueue(setup)
+
+    class FailedStore(PrivateStore):
+        def put(self, key, stream, mime):
+            super().put(key, stream, mime)
+            raise OSError("synthetic interrupted upload")
+
+    setup["photo_storage"] = store = FailedStore()
+    with pytest.raises(OSError):
+        process(setup, Download(), Mock(model="page"))
+    with Session(setup["engine"]) as db:
+        photo = db.get(TelegramPhoto, ("chat", "topic", 100))
+        jobs = list(db.scalars(select(BlobCleanup)))
+        assert photo.blob_key is None
+        assert len(jobs) == 1 and jobs[0].blob_key in store.objects
+
+
+def test_repeated_temporary_ocr_failures_escalate_to_admin(setup):
+    connect(setup)
+    enqueue(setup)
+    download, ocr = Download(), Mock(model="page")
+    ocr.recognize.side_effect = OcrRemoteError(True)
+    for _ in range(2):
+        assert process(setup, download, ocr) == []
+        with setup["engine"].begin() as db:
+            db.execute(
+                update(TelegramPhoto).values(retry_at=utc_now() - timedelta(seconds=1))
+            )
+    result = process(setup, download, ocr)
+    assert len(result) == 1 and result[0]
+    with Session(setup["engine"]) as db:
+        photo = db.get(TelegramPhoto, ("chat", "topic", 100))
+        draft = db.get(Draft, result[0])
+        assert photo.failed and photo.attempts == 3
+        assert "photo_ocr" in draft.proposal_set["summary"]["missing_fields"]

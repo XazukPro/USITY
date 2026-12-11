@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -171,6 +172,23 @@ class ReviewDraft {
             ].contains(proposal.type),
       );
 
+  bool hasMaterialPhoto(ReviewProposal proposal) {
+    final attachments = <(Map<String, dynamic>, Map<String, dynamic>)>[];
+    for (final message in sourceMessages) {
+      for (final attachment in _reviewObjects(message['attachments'])) {
+        if (attachment.$2['id'] == proposal.fields['attachment_id']) {
+          attachments.add((message, attachment.$2));
+        }
+      }
+    }
+    if (attachments.length != 1) return false;
+    final (message, attachment) = attachments.single;
+    return message['id'] is int &&
+        proposal.sourceIds.contains(message['id']) &&
+        attachment['kind'] == 'photo' &&
+        attachment['id'] == message['id'].toString();
+  }
+
   String? materialUrl(ReviewProposal proposal) {
     final attachments = sourceMessages
         .where((m) => proposal.sourceIds.contains(m['id']))
@@ -322,6 +340,44 @@ class UsityApi {
       throw const ApiException(0, 'Нет соединения с сервером. Проверьте сеть.');
     } on FormatException {
       throw const ApiException(0, 'Не удалось прочитать ответ сервера.');
+    }
+  }
+
+  Future<Uint8List> reviewPhoto(
+    String groupId,
+    String draftId,
+    int messageId,
+  ) async {
+    final path =
+        '/groups/${Uri.encodeComponent(groupId)}/review/${Uri.encodeComponent(draftId)}/photos/$messageId';
+    final request = http.Request('GET', base.resolve(path))
+      ..followRedirects = false
+      ..headers['Authorization'] = 'Bearer $token';
+    try {
+      return await (() async {
+        final response = await client.send(request);
+        if (response.statusCode != 200 ||
+            response.headers['content-type']
+                    ?.split(';')
+                    .first
+                    .trim()
+                    .toLowerCase() !=
+                'image/jpeg') {
+          throw const ApiException(0, 'Не удалось загрузить фото.');
+        }
+        final bytes = BytesBuilder(copy: false);
+        await for (final chunk in response.stream) {
+          if (bytes.length + chunk.length > 10000000) {
+            throw const ApiException(0, 'Фото слишком большое.');
+          }
+          bytes.add(chunk);
+        }
+        return bytes.takeBytes();
+      })().timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      throw const ApiException(0, 'Не удалось загрузить фото.');
+    } on http.ClientException {
+      throw const ApiException(0, 'Не удалось загрузить фото.');
     }
   }
 

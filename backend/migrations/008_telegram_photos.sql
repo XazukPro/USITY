@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS telegram_photos (
     group_id VARCHAR(100) NOT NULL REFERENCES study_groups(id),
     file_id VARCHAR(512) NOT NULL,
     size_bytes INTEGER NOT NULL,
-    image BYTEA,
+    blob_key VARCHAR(32),
     ocr_raw TEXT,
     ocr_model VARCHAR(100),
     attempts INTEGER NOT NULL DEFAULT 0,

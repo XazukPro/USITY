@@ -6,23 +6,37 @@ draft version, including rejections. The enclosing draft stays pending for the
 existing whole-draft workflow; this endpoint does not finalize the bundle.
 
 Supported approvals: assignment updates and soft cancellation, duplicate
-acknowledgement (no merge), and trusted HTTPS attachment links. Cancellation
-preserves assignment, audience and completion rows and increments the revision.
-Files and material/assignment associations require additional integration and
-return 422 without consuming the proposal. Core homework/binding proposals use
+acknowledgement (no merge), trusted HTTPS attachment links and Telegram photos.
+Cancellation preserves assignment, audience and completion rows and increments
+the revision. Other files and material/assignment associations return 422
+without consuming the proposal. Core homework/binding proposals use
 the whole-draft workflow to keep the publication summary consistent.
 """
 
+from contextlib import closing
 from copy import deepcopy
+from datetime import timedelta
+from io import BytesIO
 from typing import Annotated, Literal
+from uuid import uuid4
 
-from fastapi import HTTPException, Path
+from fastapi import HTTPException, Path, Request
 from pydantic import Field, ValidationError, model_validator
 from sqlalchemy import select, update
 
-from app.auth import require_group
-from app.material_library import LinkInput, Material, _validate_catalog
-from app.models import Assignment, Draft, Lesson, LessonDetails, utc_now
+from app.auth import authenticate, require_group
+from app.material_library import (
+    BlobCleanup,
+    FileInput,
+    LinkInput,
+    Material,
+    _drain,
+    _storage,
+    _validate_catalog,
+    _validate_file,
+)
+from app.models import Assignment, Draft, Lesson, LessonDetails, TelegramPhoto, utc_now
+from app.photo_ocr import MAX_PHOTO_BYTES
 from app.schemas import Identifier, InputModel, Text
 
 
@@ -222,23 +236,105 @@ def _update_assignment(db, draft, proposal, body):
     }
 
 
-def _publish_link(db, draft, proposal, body, member):
-    if body.lesson_id is not None:
-        raise HTTPException(422, "Материал не привязывается к паре этим действием")
+def _source_attachment(draft, proposal):
     messages = _source_messages(draft, proposal)
-    fields = proposal["fields"]
-    attachment_id = fields.get("attachment_id")
+    attachment_id = proposal["fields"].get("attachment_id")
     if not isinstance(attachment_id, str) or not attachment_id:
         raise HTTPException(422, "Не указано исходное вложение")
     matches = [
-        (message["id"], attachment)
+        (message, attachment)
         for message in messages
-        for attachment in (message.get("attachments") or [])
+        for attachment in (
+            message.get("attachments")
+            if isinstance(message.get("attachments"), list)
+            else []
+        )
         if isinstance(attachment, dict) and attachment.get("id") == attachment_id
     ]
-    if len(matches) != 1 or matches[0][0] not in proposal["source_ids"]:
+    if len(matches) != 1 or matches[0][0]["id"] not in proposal["source_ids"]:
         raise HTTPException(422, "Нет однозначного вложения в указанных источниках")
-    attachment = matches[0][1]
+    return matches[0]
+
+
+def _photo_metadata(db, draft, proposal, body):
+    if body.lesson_id is not None or proposal["fields"].get("assignment_ids") not in (
+        None,
+        [],
+    ):
+        raise HTTPException(
+            422, "Привязка материала к ДЗ или паре пока не поддерживается"
+        )
+    message, attachment = _source_attachment(draft, proposal)
+    context = draft.source_context
+    chat, topic = context.get("chat_id"), context.get("topic_id")
+    if (
+        attachment.get("kind") != "photo"
+        or not isinstance(chat, str)
+        or not chat
+        or not isinstance(topic, str)
+        or not topic
+        or message.get("chat_id") != chat
+        or message.get("topic_id") != topic
+        or attachment.get("id") != str(message["id"])
+    ):
+        raise HTTPException(422, "Некорректный источник фото")
+    photo = db.get(TelegramPhoto, (chat, topic, message["id"]), with_for_update=True)
+    if not photo or photo.group_id != draft.group_id or not photo.blob_key:
+        raise HTTPException(404, "Фото недоступно")
+    try:
+        metadata = FileInput(
+            scope="group",
+            title=body.text or "Фото из Telegram",
+            category=proposal["fields"].get("category_id"),
+            subjects=proposal["fields"].get("subject_ids"),
+            filename="telegram-photo.jpg",
+        )
+    except ValidationError as exc:
+        raise HTTPException(
+            422, "Проверьте название, категорию и предметы материала"
+        ) from exc
+    _validate_catalog(db, draft.group_id, metadata)
+    return photo, metadata
+
+
+def _publish_photo(db, app, draft, proposal, body, member, key):
+    photo, metadata = _photo_metadata(db, draft, proposal, body)
+    try:
+        store = _storage(app, db)
+        with closing(store.open(photo.blob_key)) as source:
+            data = bytearray()
+            while chunk := source.read(min(65536, MAX_PHOTO_BYTES + 1 - len(data))):
+                data.extend(chunk)
+                if len(data) > MAX_PHOTO_BYTES:
+                    raise HTTPException(413, "Фото слишком большое")
+        staged = BytesIO(data)
+        mime = _validate_file(staged, metadata.filename, len(data))
+        store.put(key, staged, mime)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Не удалось сохранить фото") from exc
+    material = Material(
+        group_id=draft.group_id,
+        creator=member.user_id,
+        reviewed_by=member.user_id,
+        status="published",
+        **metadata.model_dump(exclude={"subjects"}),
+        subjects=list(dict.fromkeys(metadata.subjects)),
+        blob_key=key,
+        size=len(data),
+        mime=mime,
+    )
+    db.add(material)
+    db.flush()
+    return {"material_id": material.id}
+
+
+def _publish_link(db, draft, proposal, body, member):
+    if body.lesson_id is not None:
+        raise HTTPException(422, "Материал не привязывается к паре этим действием")
+    fields = proposal["fields"]
+    _, attachment = _source_attachment(draft, proposal)
     if attachment.get("kind") != "link":
         raise HTTPException(
             422,
@@ -283,12 +379,14 @@ def install_proposal_review(app, DB, Member):
         run_index: Annotated[int, Path(ge=0)],
         proposal_index: Annotated[int, Path(ge=0)],
         body: ProposalDecision,
+        request: Request,
         db: DB,
         member: Member,
     ):
         require_group(member, group_id, admin=True)
         # Authentication already starts the session transaction. Do not nest a
         # db.begin() here; the decision and all side effects share this transaction.
+        reserved_key = None
         try:
             draft = db.scalar(
                 select(Draft)
@@ -315,6 +413,47 @@ def install_proposal_review(app, DB, Member):
                 )
             if proposal.get("decision") is not None:
                 raise _conflict(draft, proposal["decision"])
+            is_photo = (
+                body.action == "approve"
+                and proposal.get("proposal_type") == "material"
+                and run.get("agent_id") == "material_proposal"
+                and _source_attachment(draft, proposal)[1].get("kind") == "photo"
+            )
+            job = None
+            if is_photo:
+                _photo_metadata(db, draft, proposal, body)
+                candidate_key = uuid4().hex
+                db.add(
+                    BlobCleanup(
+                        blob_key=candidate_key, due=utc_now() + timedelta(hours=1)
+                    )
+                )
+                db.commit()
+                reserved_key = candidate_key
+                job = db.get(BlobCleanup, reserved_key, with_for_update=True)
+                if job is None:
+                    raise HTTPException(409, "Время загрузки истекло")
+                member = authenticate(db, request.headers.get("authorization"))
+                require_group(member, group_id, admin=True)
+                draft = db.scalar(
+                    select(Draft)
+                    .where(Draft.id == draft_id, Draft.group_id == group_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if draft is None:
+                    raise HTTPException(404, "Черновик не найден")
+                if draft.status != "pending" or draft.version != body.expected_version:
+                    raise _conflict(draft)
+                proposals = deepcopy(draft.proposal_set)
+                run, proposal = _select_proposal(proposals, run_index, proposal_index)
+                if proposal.get("decision") is not None:
+                    raise _conflict(draft, proposal["decision"])
+                if (
+                    proposal.get("proposal_type") != "material"
+                    or run.get("agent_id") != "material_proposal"
+                ):
+                    raise HTTPException(409, "Предложение изменилось")
             status = "rejected"
             effects = {}
             if body.action == "approve":
@@ -328,7 +467,15 @@ def install_proposal_review(app, DB, Member):
                         raise HTTPException(422, "Проверка дубля не изменяет ДЗ")
                     status = "reviewed"
                 elif kind == "material" and agent == "material_proposal":
-                    effects = _publish_link(db, draft, proposal, body, member)
+                    effects = (
+                        _publish_photo(
+                            db, app, draft, proposal, body, member, reserved_key
+                        )
+                        if is_photo
+                        else _publish_link(db, draft, proposal, body, member)
+                    )
+                    if job is not None:
+                        db.delete(job)
                     status = "approved"
                 else:
                     raise HTTPException(
@@ -374,4 +521,9 @@ def install_proposal_review(app, DB, Member):
             }
         except Exception:
             db.rollback()
+            if reserved_key:
+                try:
+                    _drain(db, _storage(app, db), reserved_key)
+                except Exception:
+                    db.rollback()
             raise

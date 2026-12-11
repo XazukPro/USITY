@@ -87,8 +87,16 @@ def create_router(engine):
             return
         if message.photo:
             photo = message.photo[-1]
-            await asyncio.to_thread(queue_photo_message, engine, *source, message.message_id,
-                                    message.caption or "", message.date, photo.file_id, photo.file_size)
+            await asyncio.to_thread(
+                queue_photo_message,
+                engine,
+                *source,
+                message.message_id,
+                message.caption or "",
+                message.date,
+                photo.file_id,
+                photo.file_size,
+            )
             return
         if not message.text:
             return
@@ -104,7 +112,9 @@ def create_router(engine):
     return router
 
 
-async def _process_loop(engine, provider, model_version, downloader=None, ocr=None):
+async def _process_loop(
+    engine, provider, model_version, downloader=None, ocr=None, photo_storage=None
+):
     while True:
         try:
             await asyncio.to_thread(
@@ -112,7 +122,10 @@ async def _process_loop(engine, provider, model_version, downloader=None, ocr=No
                 engine,
                 provider,
                 model_version,
-                five_agents=True, downloader=downloader, ocr=ocr,
+                five_agents=True,
+                downloader=downloader,
+                ocr=ocr,
+                photo_storage=photo_storage,
             )
         except Exception:
             LOG.exception("Telegram inbox processing failed; will retry")
@@ -142,9 +155,26 @@ async def run():
     api_key, folder_id = os.getenv("YANDEX_API_KEY"), os.getenv("YANDEX_FOLDER_ID")
     if bool(api_key) != bool(folder_id):
         raise RuntimeError("Set both YANDEX_API_KEY and YANDEX_FOLDER_ID")
-    ocr = YandexVisionOcr(api_key, folder_id, model=os.getenv("YANDEX_OCR_MODEL", "page")) if api_key else None
-    downloader = TelegramPhotoDownload(os.environ["USITY_TELEGRAM_BOT_TOKEN"]) if ocr else None
-    worker = asyncio.create_task(_process_loop(engine, provider, provider.model, downloader, ocr))
+    ocr = (
+        YandexVisionOcr(api_key, folder_id, model=os.getenv("YANDEX_OCR_MODEL", "page"))
+        if api_key
+        else None
+    )
+    downloader = (
+        TelegramPhotoDownload(os.environ["USITY_TELEGRAM_BOT_TOKEN"]) if ocr else None
+    )
+    bucket = os.getenv("USITY_MATERIALS_S3_BUCKET")
+    if ocr and not bucket:
+        raise RuntimeError("Private object storage is required for photo OCR")
+    if bucket and ocr:
+        from app.material_library import PrivateS3
+
+        photo_storage = PrivateS3(bucket)
+    else:
+        photo_storage = None
+    worker = asyncio.create_task(
+        _process_loop(engine, provider, provider.model, downloader, ocr, photo_storage)
+    )
     try:
         async with Bot(os.environ["USITY_TELEGRAM_BOT_TOKEN"]) as bot:
             await dispatcher.start_polling(bot, handle_as_tasks=False)

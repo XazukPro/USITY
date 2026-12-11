@@ -7,7 +7,6 @@ from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
     Integer,
-    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -98,7 +97,7 @@ class TelegramPhoto(Base):
     group_id: Mapped[str] = mapped_column(ForeignKey("study_groups.id"), index=True)
     file_id: Mapped[str] = mapped_column(String(512))
     size_bytes: Mapped[int] = mapped_column(Integer)
-    image: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    blob_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
     ocr_raw: Mapped[str | None] = mapped_column(Text, nullable=True)
     ocr_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)

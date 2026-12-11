@@ -91,6 +91,62 @@ void main() {
     expect(find.text('Всё проверено'), findsOneWidget);
   });
 
+  testWidgets('photo remains available after OCR failure and retries', (
+    tester,
+  ) async {
+    var requests = 0;
+    final api = UsityApi(
+      baseUrl: 'https://example.test',
+      token: 'secret',
+      client: MockClient((request) async {
+        requests++;
+        expect(request.url.path, '/groups/g/review/d/photos/42');
+        expect(request.headers['Authorization'], 'Bearer secret');
+        return http.Response('unavailable', 503);
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewEditor(
+          api: api,
+          groupId: 'g',
+          lessons: const [],
+          draft: const ReviewDraft(
+            id: 'd',
+            text: 'Фото',
+            version: 1,
+            messages: [],
+            summary: ReviewSummary(
+              state: 'needs_review',
+              missingFields: ['photo_ocr'],
+            ),
+            sourceMessages: [
+              {
+                'id': 42,
+                'text': '',
+                'attachments': [
+                  {'id': '42', 'kind': 'photo'},
+                ],
+              },
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('Ошибка распознавания фото'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Показать фото'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Показать фото'));
+    await tester.pumpAndSettle();
+    expect(requests, 1);
+    await tester.tap(find.text('Не удалось загрузить фото · Повторить'));
+    await tester.pumpAndSettle();
+    expect(find.text('Показать фото'), findsOneWidget);
+  });
+
   testWidgets('expired selection is cleared without crashing the editor', (
     tester,
   ) async {

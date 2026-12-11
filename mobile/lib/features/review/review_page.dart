@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../../data/usity_api.dart';
@@ -36,6 +38,7 @@ String _fieldLabel(String field) => switch (field) {
   'lesson_not_found' => 'Пара не найдена',
   'subgroup_not_found' => 'Подгруппа не найдена',
   'deadline_missing' => 'Срок не указан',
+  'photo_ocr' => 'Ошибка распознавания фото',
   'deadline_in_past' => 'Срок уже прошёл',
   'past_deadline' || 'past_due_date' => 'Срок уже прошёл',
   'subject_missing_or_ambiguous' => 'Предмет не указан или неоднозначен',
@@ -165,7 +168,8 @@ class _AgentDetails extends StatelessWidget {
 
   String? approveLabel(ReviewProposal proposal) => switch (proposal.type) {
     'material'
-        when draft.materialUrl(proposal) != null &&
+        when (draft.materialUrl(proposal) != null ||
+                draft.hasMaterialPhoto(proposal)) &&
             (proposal.fields['assignment_ids'] == null ||
                 proposal.fields['assignment_ids'] is List &&
                     (proposal.fields['assignment_ids'] as List).isEmpty) =>
@@ -856,11 +860,34 @@ class _ReviewEditorState extends State<ReviewEditor> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final message in widget.draft.messages)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(message),
-                    ),
+                  if (widget.draft.sourceMessages.isEmpty)
+                    for (final message in widget.draft.messages)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(message),
+                      ),
+                  for (final message in widget.draft.sourceMessages) ...[
+                    if (message['text'] is String &&
+                        (message['text'] as String).isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(message['text'] as String),
+                      ),
+                    if (message['id'] is int &&
+                        message['attachments'] is List &&
+                        (message['attachments'] as List).any(
+                          (a) =>
+                              a is Map &&
+                              a['kind'] == 'photo' &&
+                              a['id'] == message['id'].toString(),
+                        ))
+                      _ReviewPhoto(
+                        api: widget.api,
+                        groupId: widget.groupId,
+                        draftId: widget.draft.id,
+                        messageId: message['id'] as int,
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -911,6 +938,63 @@ class _ReviewEditorState extends State<ReviewEditor> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ReviewPhoto extends StatefulWidget {
+  const _ReviewPhoto({
+    required this.api,
+    required this.groupId,
+    required this.draftId,
+    required this.messageId,
+  });
+  final UsityApi api;
+  final String groupId, draftId;
+  final int messageId;
+  @override
+  State<_ReviewPhoto> createState() => _ReviewPhotoState();
+}
+
+class _ReviewPhotoState extends State<_ReviewPhoto> {
+  Future<Uint8List>? image;
+  @override
+  Widget build(BuildContext context) {
+    if (image == null) {
+      return TextButton.icon(
+        onPressed: () => setState(() {
+          image = widget.api.reviewPhoto(
+            widget.groupId,
+            widget.draftId,
+            widget.messageId,
+          );
+          image!.ignore();
+        }),
+        icon: const Icon(Icons.photo_outlined),
+        label: const Text('Показать фото'),
+      );
+    }
+    return FutureBuilder<Uint8List>(
+      future: image,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError || !snapshot.hasData) {
+          return TextButton(
+            onPressed: () => setState(() => image = null),
+            child: const Text('Не удалось загрузить фото · Повторить'),
+          );
+        }
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Image.memory(
+            snapshot.data!,
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => const Text('Не удалось открыть фото'),
+          ),
+        );
+      },
     );
   }
 }

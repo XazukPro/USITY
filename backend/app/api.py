@@ -27,6 +27,7 @@ from app.models import (
     utc_now,
 )
 from app.proposal_review import install_proposal_review
+from app.review_photo import install_review_photo
 from app.schemas import (
     CompletionInput,
     DecisionInput,
@@ -66,6 +67,7 @@ def create_app(database_url, *, login_mail=None):
     Member = Annotated[object, Depends(current_member)]
     install_material_library(app, DB, Member)
     install_proposal_review(app, DB, Member)
+    install_review_photo(app, DB, Member)
 
     @app.get("/me")
     def profile(db: DB, member: Member):

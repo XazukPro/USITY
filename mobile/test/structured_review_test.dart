@@ -126,6 +126,36 @@ Future<void> reveal(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  testWidgets('photo material can be approved from review', (tester) async {
+    final run = runJson('material', {
+      'attachment_id': '17',
+      'category_id': 'Фото',
+      'subject_ids': <String>[],
+      'assignment_ids': <String>[],
+    });
+    run['agent_id'] = 'material_proposal';
+    final draft = draftJson(runs: [run]);
+    final context = draft['source_context'] as Map<String, dynamic>;
+    context['messages'] = [
+      {
+        'id': 17,
+        'text': '',
+        'attachments': [
+          {'id': '17', 'kind': 'photo'},
+        ],
+      },
+    ];
+    Map<String, dynamic>? decision;
+    await showEditor(tester, draft, onDecision: (value) => decision = value);
+    await reveal(tester, find.byType(ExpansionTile));
+    await tester.tap(find.byType(ExpansionTile));
+    await tester.pumpAndSettle();
+    await reveal(tester, find.text('Опубликовать материал'));
+    await tester.tap(find.text('Опубликовать материал'));
+    await tester.pumpAndSettle();
+    expect(decision?['action'], 'approve');
+  });
+
   for (final type in [
     'new_homework',
     'incomplete_homework',

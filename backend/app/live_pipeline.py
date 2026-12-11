@@ -88,8 +88,11 @@ def _summary(runs, bundle):
         if homework and not missing and not errors and not uncertain
         else "needs_review"
     )
-    if not homework and not actions and not errors and not any(
-        a.kind == "photo" for m in bundle.messages for a in m.attachments
+    if (
+        not homework
+        and not actions
+        and not errors
+        and not any(a.kind == "photo" for m in bundle.messages for a in m.attachments)
     ):
         state = "no_action"
     return {
@@ -123,10 +126,7 @@ def _with_assignment_snapshots(runs, assignments):
             ):
                 continue
             target = proposal.get("fields", {}).get("assignment_id")
-            matches = [
-                item for item in (assignments or [])
-                if item.get("id") == target
-            ]
+            matches = [item for item in (assignments or []) if item.get("id") == target]
             version = matches[0].get("version") if len(matches) == 1 else None
             proposal["assignment_snapshot_version"] = (
                 version if type(version) is int and version >= 1 else None
@@ -268,12 +268,17 @@ def process_bundle(engine, integration, event_id, chunk, provider):
         previous_id = previous.id if previous else None
         previous_version = previous.version if previous else None
         old_messages = previous.source_context["messages"] if previous else []
-        photos = {p.message_id: p for p in db.scalars(select(TelegramPhoto).where(
-            TelegramPhoto.group_id == integration.group_id,
-            TelegramPhoto.chat_id == integration.chat_id,
-            TelegramPhoto.topic_id == integration.topic_id,
-            TelegramPhoto.message_id.in_(input_ids),
-        ))}
+        photos = {
+            p.message_id: p
+            for p in db.scalars(
+                select(TelegramPhoto).where(
+                    TelegramPhoto.group_id == integration.group_id,
+                    TelegramPhoto.chat_id == integration.chat_id,
+                    TelegramPhoto.topic_id == integration.topic_id,
+                    TelegramPhoto.message_id.in_(input_ids),
+                )
+            )
+        }
         categories = tuple(
             {"id": name, "name": name}
             for name in sorted(
@@ -297,7 +302,8 @@ def process_bundle(engine, integration, event_id, chunk, provider):
             sent_at=m["sent_at"],
             ocr_raw=m.get("ocr_raw"),
             ocr_corrected=m.get("ocr_corrected"),
-            attachments=tuple(Attachment(**a) for a in m.get("attachments", [])) or _links(m["id"], m["text"]),
+            attachments=tuple(Attachment(**a) for a in m.get("attachments", []))
+            or _links(m["id"], m["text"]),
         )
         for m in old_messages
     ]
@@ -309,10 +315,22 @@ def process_bundle(engine, integration, event_id, chunk, provider):
             row.topic_id,
             row.text,
             row.sent_at.isoformat(),
-            ocr_raw=photos[row.message_id].ocr_raw if row.message_id in photos else None,
-            attachments=_links(row.message_id, row.text) + ((Attachment(
-                id=str(row.message_id), kind="photo", size_bytes=photos[row.message_id].size_bytes,
-                mime_type="image/jpeg"),) if row.message_id in photos else ()) ,
+            ocr_raw=photos[row.message_id].ocr_raw
+            if row.message_id in photos
+            else None,
+            attachments=_links(row.message_id, row.text)
+            + (
+                (
+                    Attachment(
+                        id=str(row.message_id),
+                        kind="photo",
+                        size_bytes=photos[row.message_id].size_bytes,
+                        mime_type="image/jpeg",
+                    ),
+                )
+                if row.message_id in photos
+                else ()
+            ),
         )
         for row in chunk
         if row.message_id not in old_ids
@@ -378,6 +396,9 @@ def process_bundle(engine, integration, event_id, chunk, provider):
         bundle = fresh
         runs = run_all_agents(bundle, build_default_agents(provider, now))
         summary = _summary(runs, bundle)
+    if any(photos[m.id].failed for m in bundle.messages if m.id in photos):
+        summary["state"] = "needs_review"
+        summary["missing_fields"].append("photo_ocr")
     context = asdict(bundle)
     fingerprint = sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
     proposal_set = {
