@@ -411,8 +411,7 @@ class _AccountState extends State<AccountPage> {
                     profile = await loadProfile();
                   }
                 }),
-                if (data['role'] == 'student' &&
-                    (data['subjects'] as List).isNotEmpty)
+                if ((data['subjects'] as List).isNotEmpty)
                   TextButton(
                     onPressed: busy ? null : () => run(choose),
                     child: const Text('Выбрать подгруппы'),
