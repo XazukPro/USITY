@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../data/usity_api.dart';
+import '../../theme/tokens.dart';
 
 class TelegramPage extends StatefulWidget {
   const TelegramPage({super.key, required this.api, required this.groupId});
@@ -60,7 +61,7 @@ class _TelegramPageState extends State<TelegramPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Telegram')),
     body: ListView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(Metrics.space5),
       children: [
         Text(
           connected == null
@@ -70,12 +71,12 @@ class _TelegramPageState extends State<TelegramPage> {
               : 'Тема не подключена',
           style: Theme.of(context).textTheme.titleLarge,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: Metrics.space4),
         if (connected == false) ...[
           const Text(
             'Добавьте @usitybot в учебную супергруппу. Откройте нужную тему и отправьте в неё команду подключения.',
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: Metrics.space4),
           FilledButton(
             onPressed: busy ? null : generate,
             child: Text(
@@ -83,7 +84,7 @@ class _TelegramPageState extends State<TelegramPage> {
             ),
           ),
           if (code != null) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: Metrics.space3),
             SelectableText(
               '/connect $code',
               key: const Key('telegram-command'),
@@ -110,7 +111,7 @@ class _TelegramPageState extends State<TelegramPage> {
             ),
           ],
         ],
-        const SizedBox(height: 12),
+        const SizedBox(height: Metrics.space3),
         OutlinedButton(
           onPressed: busy ? null : refresh,
           child: const Text('Проверить подключение'),
