@@ -396,6 +396,10 @@ class UsityApi {
       await request('POST', '/account/join', {'invite': invite});
   Future<Map<String, dynamic>> chooseGroups(Map<String, int> choices) async =>
       await request('PUT', '/account/subgroups', {'choices': choices});
+  Future<Map<String, dynamic>> telegramStatus(String group) async =>
+      await request('GET', '/groups/$group/telegram');
+  Future<Map<String, dynamic>> telegramCode(String group) async =>
+      await request('POST', '/groups/$group/telegram/connect-code');
   Future<Map<String, dynamic>> createGroup(GroupSetup group) async =>
       await request('POST', '/account/group', {
         'name': group.name.trim(),
