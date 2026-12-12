@@ -30,7 +30,10 @@ class _AccountPlannerState extends State<AccountPlannerPage>
     with WidgetsBindingObserver {
   OfflinePlan? plan;
   int tab = 0;
-  bool syncing = false, again = false, foreground = true;
+  bool syncing = false,
+      again = false,
+      foreground = true,
+      changingSubgroups = false;
   String? problem;
   Timer? retry, expiry;
   DateTime? get expires =>
@@ -41,19 +44,75 @@ class _AccountPlannerState extends State<AccountPlannerPage>
   );
 
   Future<void> chooseSubgroup(String subject, int? subgroup) async {
+    if (syncing || changingSubgroups) {
+      throw const ApiException(0, 'Дождитесь завершения синхронизации.');
+    }
+    changingSubgroups = true;
     final next = Map<String, int>.from(choices);
     if (subgroup == null) {
       next.remove(subject);
     } else {
       next[subject] = subgroup;
     }
-    await widget.api.chooseGroups(next);
-    if (!mounted) return;
-    setState(() {
-      choices = next;
-      widget.profile['choices'] = Map<String, int>.from(next);
-    });
+    try {
+      await widget.api.chooseGroups(next);
+      if (!mounted) return;
+      setState(() {
+        choices = next;
+        widget.profile['choices'] = Map<String, int>.from(next);
+      });
+      await plan?.changeSubgroups(widget.profile);
+    } finally {
+      changingSubgroups = false;
+    }
     await sync();
+  }
+
+  Future<void> showSubgroups() async {
+    final catalog = (widget.profile['subjects'] as List? ?? []);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: StatefulBuilder(
+          builder: (context, update) => ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.all(20),
+            children: [
+              const Text('Мои подгруппы'),
+              for (final item in catalog)
+                DropdownButtonFormField<int>(
+                  key: ValueKey('${item['name']}-${choices[item['name']]}'),
+                  initialValue: choices[item['name']] ?? 0,
+                  decoration: InputDecoration(
+                    labelText: item['name'] as String,
+                  ),
+                  items: [
+                    const DropdownMenuItem(value: 0, child: Text('Не выбрана')),
+                    for (var n = 1; n <= (item['groups'] as int); n++)
+                      DropdownMenuItem(value: n, child: Text('Подгруппа $n')),
+                  ],
+                  onChanged: (value) async {
+                    try {
+                      await chooseSubgroup(
+                        item['name'] as String,
+                        value == 0 ? null : value,
+                      );
+                      if (context.mounted) update(() {});
+                    } on Exception catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context)
+                            .showSnackBar(SnackBar(content: Text('$e')));
+                      }
+                    }
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -113,7 +172,7 @@ class _AccountPlannerState extends State<AccountPlannerPage>
 
   Future<void> sync() async {
     final p = plan;
-    if (!mounted || p == null) return;
+    if (!mounted || p == null || changingSubgroups) return;
     if (syncing) {
       again = true;
       return;
@@ -273,9 +332,7 @@ class _AccountPlannerState extends State<AccountPlannerPage>
           s['name'] as String: s['groups'] as int,
       },
       subjectChoices: choices,
-      onChooseSubgroup: widget.profile['role'] == 'student'
-          ? chooseSubgroup
-          : null,
+      onChooseSubgroup: chooseSubgroup,
     );
     void openMaterials(String subject) => Navigator.push<void>(
       context,
@@ -287,6 +344,14 @@ class _AccountPlannerState extends State<AccountPlannerPage>
         bottom: false,
         child: Column(
           children: [
+            if (canReview && (snap?.pendingReviewCount ?? 0) > 0)
+              ListTile(
+                leading: const Icon(Icons.fact_check_outlined),
+                title: Text('На проверке: ${snap!.pendingReviewCount}'),
+                subtitle: const Text('Проверьте черновики перед публикацией'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: review,
+              ),
             if (message != null)
               Material(
                 color: Theme.of(context).colorScheme.surfaceContainer,
@@ -330,6 +395,10 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                     },
                     onAccount: () => Navigator.pop(context),
                     onRefresh: sync,
+                    onSubgroups:
+                        (widget.profile['subjects'] as List? ?? []).isNotEmpty
+                        ? showSubgroups
+                        : null,
                     onTelegram: widget.profile['role'] == 'owner'
                         ? () => Navigator.push<void>(
                             context,

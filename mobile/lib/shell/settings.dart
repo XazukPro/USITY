@@ -47,6 +47,7 @@ class SettingsPage extends StatelessWidget {
     this.onAccount,
     this.onRefresh,
     this.onTelegram,
+    this.onSubgroups,
   });
   final VoidCallback? onReview, onExit;
   final DemoPlan? plan;
@@ -55,6 +56,7 @@ class SettingsPage extends StatelessWidget {
   final String? profileLabel, roleLabel;
   final VoidCallback? onAccount, onRefresh;
   final VoidCallback? onTelegram;
+  final VoidCallback? onSubgroups;
   final int pending;
 
   Future<void> _theme(BuildContext context, ThemePreference? pref) async {
@@ -251,7 +253,9 @@ class SettingsPage extends StatelessWidget {
         if (onAccount != null || onRefresh != null)
           group([
             if (onAccount != null)
-              row(Icons.person_outline, 'Аккаунт и подгруппы', tap: onAccount),
+              row(Icons.person_outline, 'Аккаунт', tap: onAccount),
+            if (onSubgroups != null)
+              row(Icons.group_outlined, 'Мои подгруппы', tap: onSubgroups),
             if (onRefresh != null)
               row(Icons.sync, 'Синхронизировать', tap: onRefresh),
             if (onTelegram != null)

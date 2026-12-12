@@ -11,7 +11,8 @@ import 'usity_api.dart';
 class ScheduleStore {
   ScheduleStore(this.db, this.scope, this.userId, this.groupId);
   final Database db;
-  final String scope, userId, groupId;
+  String scope;
+  final String userId, groupId;
 
   static Future<void> createTables(Database db) async {
     await db.execute(
