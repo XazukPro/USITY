@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import 'telegram_page.dart';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../data/usity_api.dart';
@@ -377,6 +380,22 @@ class _AccountState extends State<AccountPage> {
                   _ => 'Студент',
                 }, style: TypeScale.heading),
                 const SizedBox(height: Metrics.space3),
+                if (data['role'] == 'owner')
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.send_outlined),
+                    label: const Text('Подключить Telegram'),
+                    onPressed: busy
+                        ? null
+                        : () => Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => TelegramPage(
+                                api: api,
+                                groupId: data['group_id'] as String,
+                              ),
+                            ),
+                          ),
+                  ),
                 button('Открыть расписание', () async {
                   final scheduleApi = client(api.token);
                   final denied = await Navigator.push<bool>(

@@ -9,6 +9,7 @@ import '../../shell/settings.dart';
 import '../../shell/tabs.dart';
 import '../materials/live_materials.dart';
 import '../review/review_page.dart';
+import '../account/telegram_page.dart';
 import 'demo_tasks.dart';
 import 'planner_page.dart';
 import 'lesson_detail.dart';
@@ -35,6 +36,25 @@ class _AccountPlannerState extends State<AccountPlannerPage>
   DateTime? get expires =>
       DateTime.tryParse(widget.profile['session_expires_at'] ?? '');
   String get group => widget.profile['group_id'] as String;
+  late Map<String, int> choices = Map<String, int>.from(
+    widget.profile['choices'] as Map? ?? {},
+  );
+
+  Future<void> chooseSubgroup(String subject, int? subgroup) async {
+    final next = Map<String, int>.from(choices);
+    if (subgroup == null) {
+      next.remove(subject);
+    } else {
+      next[subject] = subgroup;
+    }
+    await widget.api.chooseGroups(next);
+    if (!mounted) return;
+    setState(() {
+      choices = next;
+      widget.profile['choices'] = Map<String, int>.from(next);
+    });
+    await sync();
+  }
 
   @override
   void initState() {
@@ -248,6 +268,14 @@ class _AccountPlannerState extends State<AccountPlannerPage>
       canReview: canReview,
       subjects: subjects,
       initialSubject: subject,
+      subjectGroupCounts: {
+        for (final s in (widget.profile['subjects'] as List? ?? []))
+          s['name'] as String: s['groups'] as int,
+      },
+      subjectChoices: choices,
+      onChooseSubgroup: widget.profile['role'] == 'student'
+          ? chooseSubgroup
+          : null,
     );
     void openMaterials(String subject) => Navigator.push<void>(
       context,
@@ -302,6 +330,15 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                     },
                     onAccount: () => Navigator.pop(context),
                     onRefresh: sync,
+                    onTelegram: widget.profile['role'] == 'owner'
+                        ? () => Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  TelegramPage(api: widget.api, groupId: group),
+                            ),
+                          )
+                        : null,
                   ),
                 ],
               ),

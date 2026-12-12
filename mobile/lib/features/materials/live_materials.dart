@@ -211,12 +211,17 @@ class LiveMaterials extends StatefulWidget {
     required this.subjects,
     required this.userId,
     this.initialSubject,
+    this.subjectGroupCounts = const {},
+    this.subjectChoices = const {},
+    this.onChooseSubgroup,
   });
   final UsityApi api;
   final String groupId, userId;
   final bool canReview;
   final List<String> subjects;
   final String? initialSubject;
+  final Map<String, int> subjectGroupCounts, subjectChoices;
+  final Future<void> Function(String, int?)? onChooseSubgroup;
 
   static Future<void> purgeCache(Uri base, String userId) {
     final account = _account(base, userId);
@@ -239,6 +244,7 @@ class _LiveMaterialsState extends State<LiveMaterials>
   bool loading = true, offline = false, busy = false;
   String? message, subject;
   String scope = 'group', search = '';
+  late Map<String, int> localChoices;
   _Catalog? catalog;
   final searchField = TextEditingController();
   String get path => '/groups/${Uri.encodeComponent(widget.groupId)}/materials';
@@ -246,6 +252,7 @@ class _LiveMaterialsState extends State<LiveMaterials>
   @override
   void initState() {
     super.initState();
+    localChoices = Map.of(widget.subjectChoices);
     WidgetsBinding.instance.addObserver(this);
     reset();
   }
@@ -276,6 +283,9 @@ class _LiveMaterialsState extends State<LiveMaterials>
       reset();
     } else if (old.initialSubject != widget.initialSubject) {
       subject = widget.initialSubject;
+    }
+    if (old.subjectChoices != widget.subjectChoices) {
+      localChoices = Map.of(widget.subjectChoices);
     }
   }
 
@@ -736,6 +746,57 @@ class _LiveMaterialsState extends State<LiveMaterials>
                   ),
                 ),
               ),
+              if (subject != null &&
+                  (widget.subjectGroupCounts[subject] ?? 0) > 0 &&
+                  widget.onChooseSubgroup != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: Metrics.space5,
+                  ),
+                  child: DropdownButtonFormField<int>(
+                    key: ValueKey(
+                      'subject-subgroup-$subject-${localChoices[subject]}',
+                    ),
+                    initialValue: localChoices[subject] ?? 0,
+                    decoration: const InputDecoration(
+                      labelText: 'Моя подгруппа',
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                        value: 0,
+                        child: Text('Не выбрана'),
+                      ),
+                      for (
+                        var n = 1;
+                        n <= widget.subjectGroupCounts[subject]!;
+                        n++
+                      )
+                        DropdownMenuItem(value: n, child: Text('Подгруппа $n')),
+                    ],
+                    onChanged: (value) async {
+                      try {
+                        await widget.onChooseSubgroup!(
+                          subject!,
+                          value == 0 ? null : value,
+                        );
+                        if (mounted) {
+                          setState(() {
+                            if (value == 0) {
+                              localChoices.remove(subject);
+                            } else {
+                              localChoices[subject!] = value!;
+                            }
+                          });
+                        }
+                      } on Exception catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context)
+                              .showSnackBar(SnackBar(content: Text('$e')));
+                        }
+                      }
+                    },
+                  ),
+                ),
               Expanded(
                 child: RefreshIndicator(
                   onRefresh: refresh,
