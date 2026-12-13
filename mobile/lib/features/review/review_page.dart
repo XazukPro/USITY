@@ -43,6 +43,7 @@ String _fieldLabel(String field) => switch (field) {
   'deadline_in_past' => 'Срок уже прошёл',
   'past_deadline' || 'past_due_date' => 'Срок уже прошёл',
   'subject_missing_or_ambiguous' => 'Предмет не указан или неоднозначен',
+  'subject_spelling_review' => 'Проверьте предмет: возможно, в названии опечатка',
   'multiple_matching_lessons' => 'Подходят несколько пар',
   'no_future_matching_lesson' => 'Нет подходящей будущей пары',
   'cancel_with_new_values' => 'В отмене указаны новые данные задания',

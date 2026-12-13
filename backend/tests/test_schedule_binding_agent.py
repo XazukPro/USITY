@@ -104,6 +104,62 @@ def test_aliases_support_inflections_and_ambiguous_names():
     ]
 
 
+def test_typo_is_proposed_but_marked_for_review():
+    from dataclasses import replace
+
+    original = bundle()
+    typo = replace(
+        original,
+        messages=(replace(original.messages[0], text="По матану решти стр. 20"),),
+        subjects=(
+            {"id": "math", "name": "Математический анализ", "aliases": ["матанн"]},
+        ),
+    )
+    provider = FixedProvider(
+        {
+            "subject_mention": "матану",
+            "subgroup_mentions": [],
+            "deadline_kind": "next_lesson",
+            "deadline_date": None,
+            "source_ids": [7],
+        }
+    )
+    run = run_schedule_binding(
+        typo, provider, datetime.fromisoformat("2026-11-08T12:00:00+03:00")
+    )
+    assert run.proposals[0].fields["subject_id"] == "math"
+    assert "subject_spelling_review" in run.proposals[0].uncertainty
+
+
+def test_typo_does_not_break_tie_or_match_short_words():
+    from dataclasses import replace
+
+    from app.agents.schedule_binding import _subject_candidates
+
+    original = bundle()
+    named = replace(
+        original,
+        subjects=(
+            {"id": "a", "name": "матан", "aliases": []},
+            {"id": "b", "name": "матак", "aliases": []},
+            {"id": "c", "name": "кот", "aliases": []},
+        ),
+    )
+    assert _subject_candidates(named, "матам", "по матаму") == ["a", "b"]
+    assert _subject_candidates(named, "код", "по коду") == []
+
+
+def test_typo_in_inflected_subject_alias():
+    from dataclasses import replace
+
+    from app.agents.schedule_binding import _subject_candidates
+
+    named = replace(
+        bundle(), subjects=({"id": "d", "name": "Дискра", "aliases": ["Дискретка"]},)
+    )
+    assert _subject_candidates(named, "дисретке", "К паре по дисретке") == ["d"]
+
+
 def test_next_lesson_with_model_date_uses_schedule_and_requests_review():
     provider = FixedProvider(
         {
