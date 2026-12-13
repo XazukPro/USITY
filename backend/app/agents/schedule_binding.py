@@ -170,6 +170,16 @@ def _read_response(raw: str, message_ids: frozenset[int]) -> dict:
     elif response["deadline_date"] is not None:
         raise ValueError("deadline date is unexpected")
     source_ids = response["source_ids"]
+    no_finding = (
+        source_ids == []
+        and response["subject_mention"] is None
+        and response.get("subject_id") is None
+        and response.get("subject_evidence") is None
+        and response["subgroup_mentions"] in (None, [])
+        and response["deadline_kind"] == "none"
+    )
+    if no_finding:
+        return response
     if (
         not isinstance(source_ids, list)
         or not source_ids
@@ -311,6 +321,10 @@ def run_schedule_binding(
     }
     raw = llm.complete(SYSTEM_PROMPT, json.dumps(context, ensure_ascii=False))
     response = _read_response(raw, bundle.message_ids)
+    if not response["source_ids"]:
+        return AgentRun.not_found(
+            AGENT_ID, getattr(llm, "model_name", "unknown"), PROMPT_VERSION, raw
+        )
     source_ids = tuple(response["source_ids"])
     evidence = "\n".join(
         (message.text + "\n" + (message.ocr_corrected or message.ocr_raw or ""))

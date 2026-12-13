@@ -149,7 +149,6 @@ def test_incomplete_rejects_invalid_source_ids(ids):
         homework("new_homework"),
         homework("new_homework", "  "),
         homework(uncertain="true"),
-        homework("none", source_ids=[10]),
         homework() | {"publish": True},
     ],
 )

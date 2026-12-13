@@ -64,6 +64,19 @@ class HomeworkAgentTests(unittest.TestCase):
         )
         self.assertIsNone(detect_homework(self.bundle, provider))
 
+    def test_no_homework_can_cite_valid_inspected_message(self):
+        provider = FixedProvider(
+            {"kind": "none", "text": None, "source_ids": [101], "uncertain": False}
+        )
+        self.assertIsNone(detect_homework(self.bundle, provider, structured=True))
+
+    def test_no_homework_rejects_unknown_cited_message(self):
+        provider = FixedProvider(
+            {"kind": "none", "text": None, "source_ids": [999], "uncertain": False}
+        )
+        with self.assertRaises(ProposalError):
+            detect_homework(self.bundle, provider, structured=True)
+
     def test_rejects_hallucinated_source_id(self):
         provider = FixedProvider(
             {

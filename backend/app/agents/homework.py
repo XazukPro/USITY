@@ -119,7 +119,11 @@ def detect_homework(
     if (
         kind == "none"
         and text is None
-        and source_ids == []
+        and isinstance(source_ids, list)
+        and all(
+            type(i) is int and i in {m.id for m in bundle.messages} for i in source_ids
+        )
+        and len(set(source_ids)) == len(source_ids)
         and isinstance(uncertain, bool)
     ):
         return None

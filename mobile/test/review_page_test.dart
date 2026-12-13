@@ -162,6 +162,43 @@ void main() {
     expect(find.text('Показать фото'), findsOneWidget);
   });
 
+  testWidgets('photo OCR text is visible before agent details', (tester) async {
+    final api = UsityApi(
+      baseUrl: 'https://example.test',
+      token: 'test',
+      client: MockClient((_) async => http.Response('{}', 200)),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewEditor(
+          api: api,
+          groupId: 'g',
+          lessons: const [],
+          draft: const ReviewDraft(
+            id: 'd',
+            text: 'Фото',
+            version: 1,
+            messages: [],
+            sourceMessages: [
+              {
+                'id': 42,
+                'text': '',
+                'ocr_raw': 'Решить номер 5',
+                'attachments': [
+                  {'id': '42', 'kind': 'photo'},
+                ],
+              },
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Текст с фотографии'), findsOneWidget);
+    expect(find.text('Решить номер 5'), findsOneWidget);
+    expect(find.text('Показать фото'), findsOneWidget);
+    api.close();
+  });
+
   testWidgets('expired selection is cleared without crashing the editor', (
     tester,
   ) async {

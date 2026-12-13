@@ -266,6 +266,42 @@ def test_next_lesson_with_model_date_uses_schedule_and_requests_review():
     assert "model_date_requires_review" in run.proposals[0].uncertainty
 
 
+def test_no_subject_and_no_deadline_can_return_no_sources():
+    response = {
+        "subject_mention": None,
+        "subject_id": None,
+        "subject_evidence": None,
+        "subgroup_mentions": None,
+        "deadline_kind": "none",
+        "deadline_date": None,
+        "source_ids": [],
+    }
+    run = run_schedule_binding(
+        bundle(),
+        FixedProvider(response),
+        datetime.fromisoformat("2026-11-08T12:00:00+03:00"),
+    )
+    assert run.status == "not_found"
+
+
+def test_subject_proposal_cannot_have_no_sources():
+    response = {
+        "subject_mention": "матан",
+        "subject_id": "math",
+        "subject_evidence": "матану",
+        "subgroup_mentions": None,
+        "deadline_kind": "none",
+        "deadline_date": None,
+        "source_ids": [],
+    }
+    with pytest.raises(ValueError):
+        run_schedule_binding(
+            bundle(),
+            FixedProvider(response),
+            datetime.fromisoformat("2026-11-08T12:00:00+03:00"),
+        )
+
+
 def test_rejects_hallucinated_source_id():
     provider = FixedProvider(
         {
