@@ -38,6 +38,7 @@ String _fieldLabel(String field) => switch (field) {
   'lesson_not_found' => 'Пара не найдена',
   'subgroup_not_found' => 'Подгруппа не найдена',
   'deadline_missing' => 'Срок не указан',
+  'model_date_requires_review' => 'Проверьте срок: модель предложила дату',
   'photo_ocr' => 'Ошибка распознавания фото',
   'deadline_in_past' => 'Срок уже прошёл',
   'past_deadline' || 'past_due_date' => 'Срок уже прошёл',
