@@ -160,6 +160,95 @@ def test_typo_in_inflected_subject_alias():
     assert _subject_candidates(named, "дисретке", "К паре по дисретке") == ["d"]
 
 
+def test_llm_can_propose_catalog_subject_with_several_typos_and_literal_evidence():
+    from dataclasses import replace
+
+    original = bundle()
+    event = replace(
+        original,
+        messages=(replace(original.messages[0], text="На матнолгии решти номер 4"),),
+    )
+    answer = {
+        "subject_mention": "матнолгии",
+        "subject_id": "math",
+        "subject_evidence": "матнолгии",
+        "subgroup_mentions": [],
+        "deadline_kind": "next_lesson",
+        "deadline_date": None,
+        "source_ids": [7],
+    }
+    run = run_schedule_binding(
+        event,
+        FixedProvider(answer),
+        datetime.fromisoformat("2026-11-08T12:00:00+03:00"),
+    )
+    assert run.proposals[0].fields["subject_id"] == "math"
+    assert "llm_subject_requires_review" in run.proposals[0].uncertainty
+    assert run.proposals[0].fields["subject_evidence"] == "матнолгии"
+
+
+@pytest.mark.parametrize(
+    "subject_id,evidence",
+    [("other", "матнолгии"), ("math", "вымышленный текст"), ("math", "На")],
+)
+def test_llm_subject_fallback_requires_real_catalog_and_literal_evidence(
+    subject_id, evidence
+):
+    from dataclasses import replace
+
+    original = bundle()
+    event = replace(
+        original,
+        messages=(replace(original.messages[0], text="На матнолгии решти номер 4"),),
+    )
+    answer = {
+        "subject_mention": "матнолгии",
+        "subject_id": subject_id,
+        "subject_evidence": evidence,
+        "subgroup_mentions": [],
+        "deadline_kind": "none",
+        "deadline_date": None,
+        "source_ids": [7],
+    }
+    run = run_schedule_binding(
+        event,
+        FixedProvider(answer),
+        datetime.fromisoformat("2026-11-08T12:00:00+03:00"),
+    )
+    assert run.proposals[0].fields["subject_id"] is None
+
+
+def test_llm_fallback_does_not_override_another_mentioned_subject():
+    from dataclasses import replace
+
+    original = bundle()
+    event = replace(
+        original,
+        messages=(
+            replace(original.messages[0], text="На матнолгии и физике решить номер 4"),
+        ),
+        subjects=(
+            *original.subjects,
+            {"id": "physics", "name": "Физика", "aliases": []},
+        ),
+    )
+    answer = {
+        "subject_mention": "матнолгии",
+        "subject_id": "math",
+        "subject_evidence": "матнолгии",
+        "subgroup_mentions": [],
+        "deadline_kind": "none",
+        "deadline_date": None,
+        "source_ids": [7],
+    }
+    run = run_schedule_binding(
+        event,
+        FixedProvider(answer),
+        datetime.fromisoformat("2026-11-08T12:00:00+03:00"),
+    )
+    assert run.proposals[0].fields["subject_id"] is None
+
+
 def test_next_lesson_with_model_date_uses_schedule_and_requests_review():
     provider = FixedProvider(
         {
