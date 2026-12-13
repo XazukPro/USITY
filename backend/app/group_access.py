@@ -27,6 +27,7 @@ class SubjectSpec(InputModel):
     name: Name
     groups: int = Field(ge=0, le=100)
     kinds: list[Kind] = Field(min_length=1, max_length=3)
+    aliases: list[Name] = Field(default_factory=list, max_length=30)
 
 
 class SlotSpec(InputModel):

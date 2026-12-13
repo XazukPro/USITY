@@ -49,6 +49,21 @@ class Choices(InputModel):
     choices: dict[str, int] = Field(max_length=80)
 
 
+class SubjectAliases(InputModel):
+    subject: str = Field(min_length=1, max_length=200)
+    aliases: list[str] = Field(max_length=30)
+
+    @field_validator("aliases")
+    @classmethod
+    def clean_aliases(cls, values):
+        cleaned = [v.strip() for v in values]
+        if any(not v or len(v) > 200 for v in cleaned):
+            raise ValueError("Некорректное сокращение")
+        if len({v.casefold() for v in cleaned}) != len(cleaned):
+            raise ValueError("Повторяющееся сокращение")
+        return cleaned
+
+
 def install_accounts(app, DB, mail):
     def delivery():
         if mail is None:
@@ -76,7 +91,14 @@ def install_accounts(app, DB, mail):
             "email": db.get(Account, uid).email,
             "group_id": member.group_id if member else None,
             "group_name": details.name if details else None,
-            "subject_names": [s["name"] for s in details.semester["subjects"]] if details else [],
+            "subject_names": [s["name"] for s in details.semester["subjects"]]
+            if details
+            else [],
+            "subject_aliases": {
+                s["name"]: s.get("aliases", []) for s in details.semester["subjects"]
+            }
+            if details
+            else {},
             "role": member.role if member else None,
             "subjects": [
                 {"name": s["name"], "groups": s["groups"]}
@@ -122,7 +144,10 @@ def install_accounts(app, DB, mail):
 
     @app.get("/account")
     def account(db: DB, session: Identity):
-        return {**profile(db, session.user_id), "session_expires_at": session.expires_at}
+        return {
+            **profile(db, session.user_id),
+            "session_expires_at": session.expires_at,
+        }
 
     @app.post("/account/logout")
     def logout(db: DB, session: Identity):
@@ -183,3 +208,26 @@ def install_accounts(app, DB, mail):
         )
         db.commit()
         return profile(db, uid)
+
+    @app.put("/account/subject-aliases")
+    def update_aliases(body: SubjectAliases, db: DB, session: Identity):
+        member = db.get(Membership, session.user_id)
+        if member is None or member.role != "owner":
+            raise HTTPException(403, "Только староста может менять сокращения")
+        details = db.scalar(
+            select(GroupDetails)
+            .where(GroupDetails.group_id == member.group_id)
+            .with_for_update()
+        )
+        if details is None:
+            raise HTTPException(404, "Группа не найдена")
+        semester = dict(details.semester)
+        subjects = [dict(s) for s in semester["subjects"]]
+        subject = next((s for s in subjects if s["name"] == body.subject), None)
+        if subject is None:
+            raise HTTPException(404, "Предмет не найден")
+        subject["aliases"] = body.aliases
+        semester["subjects"] = subjects
+        details.semester = semester
+        db.commit()
+        return profile(db, session.user_id)

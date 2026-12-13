@@ -59,6 +59,16 @@ void main() {
               location: '',
               homework: const [],
             ),
+            LessonOccurrence(
+              id: 'physics',
+              date: DateTime(2030, 1, 2),
+              startTime: '12:00',
+              endTime: '13:30',
+              subject: 'Физика',
+              teacher: '',
+              location: '',
+              homework: const [],
+            ),
           ],
         ),
       ),
@@ -76,9 +86,14 @@ void main() {
       isNull,
     );
     await tester.enterText(find.byType(TextFormField), 'Решить номера 4 и 5');
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byKey(const Key('review-subject')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Математика · 1.1 · 10:00').last);
+    await tester.tap(find.text('Математика').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    await tester.pumpAndSettle();
+    expect(find.text('2.1 · 12:00'), findsNothing);
+    await tester.tap(find.text('1.1 · 10:00').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Опубликовать'));
     await tester.pumpAndSettle();
@@ -184,9 +199,13 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byKey(const Key('review-subject')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Математика · 1.1 · 10:00').last);
+    await tester.tap(find.text('Математика').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1.1 · 10:00').last);
     await tester.pumpAndSettle();
     now = DateTime(2030, 1, 1, 11);
     await tester.enterText(find.byType(TextFormField), 'Правки');

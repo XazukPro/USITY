@@ -70,6 +70,40 @@ def test_binds_subject_alias_to_next_future_lesson():
     assert run.proposals[0].source_ids == (7,)
 
 
+def test_aliases_support_inflections_and_ambiguous_names():
+    from dataclasses import replace
+
+    from app.agents.schedule_binding import _subject_candidates
+
+    original = bundle()
+    named = replace(
+        original,
+        subjects=(
+            {
+                "id": "discrete",
+                "name": "Дискра",
+                "aliases": ["Дискретка", "Дискретная математика"],
+            },
+            {"id": "programming", "name": "Программирование", "aliases": ["Прога"]},
+        ),
+    )
+    assert _subject_candidates(named, "дискретке", "Задание по дискретке") == [
+        "discrete"
+    ]
+    assert _subject_candidates(named, "проге", "Задание по проге") == ["programming"]
+    ambiguous = replace(
+        named,
+        subjects=(
+            *named.subjects,
+            {"id": "other", "name": "Другой предмет", "aliases": ["Прога"]},
+        ),
+    )
+    assert _subject_candidates(ambiguous, "проге", "Задание по проге") == [
+        "other",
+        "programming",
+    ]
+
+
 def test_next_lesson_with_model_date_uses_schedule_and_requests_review():
     provider = FixedProvider(
         {

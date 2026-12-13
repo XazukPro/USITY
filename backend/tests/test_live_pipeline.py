@@ -4,7 +4,7 @@ from datetime import timedelta
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.models import Draft, TelegramInbox, TelegramIntegration, utc_now
+from app.models import Draft, GroupDetails, TelegramInbox, TelegramIntegration, utc_now
 from app.telegram import process_ready_messages, queue_text_message
 
 
@@ -62,6 +62,44 @@ def connect(setup):
             TelegramIntegration.__table__.insert(),
             {"group_id": setup["group"], "chat_id": "chat", "topic_id": "topic"},
         )
+
+
+def test_group_aliases_reach_agent_and_bind_to_lesson(setup):
+    with setup["engine"].begin() as db:
+        db.execute(
+            GroupDetails.__table__.insert(),
+            {
+                "group_id": setup["group"],
+                "name": "Учебная",
+                "semester": {
+                    "subjects": [{"name": "Математика", "aliases": ["матан"]}]
+                },
+                "invite_nonce": "test",
+            },
+        )
+    connect(setup)
+
+    class AliasProvider(Provider):
+        def complete(self, prompt, payload):
+            if "привязываешь" in prompt:
+                context = json.loads(payload)
+                assert context["subjects"][0]["aliases"] == ["матан"]
+                return json.dumps(
+                    {
+                        "subject_mention": "матану",
+                        "subgroup_mentions": None,
+                        "deadline_kind": "next_lesson",
+                        "deadline_date": None,
+                        "source_ids": [10],
+                    }
+                )
+            return super().complete(prompt, payload)
+
+    result = enqueue(setup, AliasProvider(), text="По матану задачи на странице 20")
+    with Session(setup["engine"]) as db:
+        summary = db.get(Draft, result[0]).proposal_set["summary"]
+        assert summary["subject"] == "Математика"
+        assert summary["lesson_id"] == setup["lesson"]
 
 
 def test_noise_does_not_create_review_and_topic_filter_precedes_agents(setup):

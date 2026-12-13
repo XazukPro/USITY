@@ -526,6 +526,7 @@ class ReviewEditor extends StatefulWidget {
 class _ReviewEditorState extends State<ReviewEditor> {
   late final text = TextEditingController(text: widget.draft.assignmentText);
   String? lessonId;
+  String? subject;
   final subgroups = <int>{};
   String? error;
   bool busy = false;
@@ -534,10 +535,16 @@ class _ReviewEditorState extends State<ReviewEditor> {
   void initState() {
     super.initState();
     final summary = widget.draft.summary;
+    final names = {
+      ...widget.lessons.map((l) => l.subject),
+      ...widget.subjectGroupCounts.keys,
+    };
+    if (names.contains(summary?.subject)) subject = summary?.subject;
     final suggested = futureLessons()
         .where((l) => l.id == summary?.lessonId)
         .firstOrNull;
     if (suggested != null && widget.draft.canPublishHomework) {
+      subject = suggested.subject;
       lessonId = suggested.id;
       if (suggested.subgroup == null) {
         final count = widget.subjectGroupCounts[suggested.subject] ?? 0;
@@ -720,7 +727,13 @@ class _ReviewEditorState extends State<ReviewEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final available = futureLessons();
+    final names = {
+      ...widget.lessons.map((l) => l.subject),
+      ...widget.subjectGroupCounts.keys,
+    }.toList()..sort();
+    final available = futureLessons()
+        .where((l) => l.subject == subject)
+        .toList();
     if (!available.any((lesson) => lesson.id == lessonId)) {
       lessonId = null;
       subgroups.clear();
@@ -760,11 +773,35 @@ class _ReviewEditorState extends State<ReviewEditor> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
+                key: const Key('review-subject'),
+                initialValue: subject,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Предмет',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final name in names)
+                    DropdownMenuItem(
+                      value: name,
+                      child: Text(name, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: busy || conflict
+                    ? null
+                    : (value) => setState(() {
+                        subject = value;
+                        lessonId = null;
+                        subgroups.clear();
+                      }),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
                 key: ValueKey(lessonId),
                 initialValue: lessonId,
                 isExpanded: true,
                 decoration: const InputDecoration(
-                  labelText: 'К какой паре',
+                  labelText: 'Дата и время пары',
                   border: OutlineInputBorder(),
                 ),
                 items: [
@@ -772,7 +809,7 @@ class _ReviewEditorState extends State<ReviewEditor> {
                     DropdownMenuItem(
                       value: lesson.id,
                       child: Text(
-                        '${lesson.subject} · ${lesson.date.day}.${lesson.date.month} · ${lesson.startTime}${lesson.subgroup == null ? '' : ' · п/г ${lesson.subgroup}'}',
+                        '${lesson.date.day}.${lesson.date.month} · ${lesson.startTime}${lesson.subgroup == null ? '' : ' · п/г ${lesson.subgroup}'}',
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),

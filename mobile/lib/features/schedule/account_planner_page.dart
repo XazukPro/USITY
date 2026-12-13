@@ -10,6 +10,7 @@ import '../../shell/tabs.dart';
 import '../materials/live_materials.dart';
 import '../review/review_page.dart';
 import '../account/telegram_page.dart';
+import '../account/subject_aliases_page.dart';
 import 'demo_tasks.dart';
 import 'planner_page.dart';
 import 'lesson_detail.dart';
@@ -395,6 +396,17 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                     },
                     onAccount: () => Navigator.pop(context),
                     onRefresh: sync,
+                    onSubjectAliases: widget.profile['role'] == 'owner'
+                        ? () => Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => SubjectAliasesPage(
+                                api: widget.api,
+                                profile: widget.profile,
+                              ),
+                            ),
+                          )
+                        : null,
                     onSubgroups:
                         (widget.profile['subjects'] as List? ?? []).isNotEmpty
                         ? showSubgroups
