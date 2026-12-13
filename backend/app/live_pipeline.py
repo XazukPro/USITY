@@ -18,6 +18,7 @@ from app.material_library import CATEGORIES, Category
 from app.models import (
     Assignment,
     Draft,
+    GroupDetails,
     IngestedEvent,
     Lesson,
     LessonDetails,
@@ -224,6 +225,15 @@ def process_bundle(engine, integration, event_id, chunk, provider):
                 )
             )
         }
+        group_details = db.get(GroupDetails, integration.group_id)
+        alias_catalog = (
+            {
+                s["name"]: s.get("aliases", [])
+                for s in group_details.semester["subjects"]
+            }
+            if group_details
+            else {}
+        )
         subjects = {}
         for lesson in lessons:
             subject = subjects.setdefault(
@@ -231,7 +241,7 @@ def process_bundle(engine, integration, event_id, chunk, provider):
                 {
                     "id": lesson.subject,
                     "name": lesson.subject,
-                    "aliases": [],
+                    "aliases": alias_catalog.get(lesson.subject, []),
                     "subgroup_ids": [],
                 },
             )

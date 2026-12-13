@@ -562,10 +562,17 @@ void main() {
     expect(tester.widget<FilledButton>(publish).onPressed, isNull);
     await tester.ensureVisible(find.byType(TextFormField));
     await tester.enterText(find.byType(TextFormField), '   ');
-    await tester.ensureVisible(find.byType(DropdownButtonFormField<String>));
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.ensureVisible(find.byKey(const Key('review-subject')));
+    await tester.tap(find.byKey(const Key('review-subject')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Математика · 2.1 · 10:00').last);
+    await tester.tap(find.text('Математика').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byType(DropdownButtonFormField<String>).last,
+    );
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2.1 · 10:00').last);
     await tester.pumpAndSettle();
     await reveal(tester, publish);
     expect(tester.widget<FilledButton>(publish).onPressed, isNull);

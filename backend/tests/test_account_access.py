@@ -81,6 +81,7 @@ def test_upgrades_existing_groups_without_losing_data(database_url):
 def test_migration_accepts_existing_agent_column(database_url):
     import app.models  # noqa: F401
     from app.db import Base
+
     engine = make_engine(database_url)
     Base.metadata.create_all(engine)
     migrate(database_url)
@@ -148,6 +149,27 @@ def test_otp_consumption_throttle_expiry_and_logout(stand):
     assert (
         c.post("/auth/verify", json={"email": email, "code": inbox[email]}).status_code
         == 401
+    )
+
+
+def test_subject_aliases_are_persisted_and_only_owner_can_edit(stand):
+    c, _, _ = stand
+    owner, student = login(stand, "owner"), login(stand, "student")
+    group = c.post("/account/group", headers=owner, json=semester()).json()
+    invite = group["invite_url"].split("/")[-1]
+    assert c.post("/account/join", headers=student, json={"invite": invite}).is_success
+    body = {"subject": "Алгебра", "aliases": ["алгебре", "алгебраическая математика"]}
+    assert (
+        c.put("/account/subject-aliases", headers=student, json=body).status_code == 403
+    )
+    assert c.put("/account/subject-aliases", headers=owner, json=body).is_success
+    assert (
+        c.get("/account", headers=owner).json()["subject_aliases"]["Алгебра"]
+        == body["aliases"]
+    )
+    assert (
+        c.get("/account", headers=student).json()["subject_aliases"]["Алгебра"]
+        == body["aliases"]
     )
 
 
