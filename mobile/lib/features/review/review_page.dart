@@ -43,7 +43,8 @@ String _fieldLabel(String field) => switch (field) {
   'deadline_in_past' => 'Срок уже прошёл',
   'past_deadline' || 'past_due_date' => 'Срок уже прошёл',
   'subject_missing_or_ambiguous' => 'Предмет не указан или неоднозначен',
-  'subject_spelling_review' => 'Проверьте предмет: возможно, в названии опечатка',
+  'subject_spelling_review' =>
+    'Проверьте предмет: возможно, в названии опечатка',
   'llm_subject_requires_review' => 'Проверьте предмет: его предложила модель',
   'subject_evidence' => 'Фрагмент сообщения',
   'multiple_matching_lessons' => 'Подходят несколько пар',
@@ -870,28 +871,6 @@ class _ReviewEditorState extends State<ReviewEditor> {
               style: Theme.of(context).textTheme.titleSmall,
             ),
             const SizedBox(height: 12),
-            if (widget.draft.agents.isNotEmpty) ...[
-              Text(
-                '${widget.draft.agents.length} AI-агентов',
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-              const SizedBox(height: 8),
-              for (final (index, agent) in widget.draft.agents.indexed)
-                _AgentDetails(
-                  agent,
-                  draft: widget.draft,
-                  enabled: !busy && !conflict,
-                  onDecision: (proposal, proposalIndex, approve) =>
-                      submitProposal(
-                        agent,
-                        index,
-                        proposal,
-                        proposalIndex,
-                        approve,
-                      ),
-                ),
-              const SizedBox(height: 24),
-            ],
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
@@ -914,6 +893,18 @@ class _ReviewEditorState extends State<ReviewEditor> {
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Text(message['text'] as String),
                       ),
+                    if (message['ocr_corrected'] is String &&
+                            (message['ocr_corrected'] as String).isNotEmpty ||
+                        message['ocr_raw'] is String &&
+                            (message['ocr_raw'] as String).isNotEmpty) ...[
+                      const Text('Текст с фотографии'),
+                      SelectableText(
+                        message['ocr_corrected'] is String &&
+                                (message['ocr_corrected'] as String).isNotEmpty
+                            ? message['ocr_corrected'] as String
+                            : message['ocr_raw'] as String,
+                      ),
+                    ],
                     if (message['id'] is int &&
                         message['attachments'] is List &&
                         (message['attachments'] as List).any(
@@ -933,6 +924,28 @@ class _ReviewEditorState extends State<ReviewEditor> {
               ),
             ),
             const SizedBox(height: 24),
+            if (widget.draft.agents.isNotEmpty) ...[
+              Text(
+                '${widget.draft.agents.length} AI-агентов',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 8),
+              for (final (index, agent) in widget.draft.agents.indexed)
+                _AgentDetails(
+                  agent,
+                  draft: widget.draft,
+                  enabled: !busy && !conflict,
+                  onDecision: (proposal, proposalIndex, approve) =>
+                      submitProposal(
+                        agent,
+                        index,
+                        proposal,
+                        proposalIndex,
+                        approve,
+                      ),
+                ),
+              const SizedBox(height: 24),
+            ],
             if (error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 16),

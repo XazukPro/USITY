@@ -116,15 +116,19 @@ def run_material_proposal(bundle: EventBundle, llm: LlmProvider) -> AgentRun:
             or not set(proposed_assignments).issubset(assignments)
         ):
             raise ValueError("assignments are invalid")
-        if not isinstance(item["reason"], str) or not item["reason"].strip():
+        if item["reason"] is not None and not isinstance(item["reason"], str):
             raise ValueError("reason is invalid")
+        reason = (item["reason"] or "").strip()
+        missing_reason = not reason
+        if missing_reason:
+            reason = "Материал из сообщения — требуется проверка."
         if type(item["uncertain"]) is not bool:
             raise ValueError("uncertainty is invalid")
         if (
             item["category_id"] is None
             or proposed_subjects is None
             or proposed_assignments is None
-        ) and not item["uncertain"]:
+        ) and not (item["uncertain"] or missing_reason):
             raise ValueError("unknown fields require uncertainty")
         proposals.append(
             AgentProposal(
@@ -137,8 +141,10 @@ def run_material_proposal(bundle: EventBundle, llm: LlmProvider) -> AgentRun:
                     "subject_ids": proposed_subjects,
                     "assignment_ids": proposed_assignments,
                 },
-                reason=item["reason"].strip(),
-                uncertainty=("model_uncertain",) if item["uncertain"] else (),
+                reason=reason,
+                uncertainty=("model_uncertain",)
+                if item["uncertain"] or missing_reason
+                else (),
             )
         )
     if not proposals:

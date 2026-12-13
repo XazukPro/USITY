@@ -73,6 +73,30 @@ def test_proposes_cited_pdf_material_without_publishing_it():
     assert run.proposals[0].fields["attachment_id"] == "file-1"
 
 
+def test_material_missing_reason_is_reviewable():
+    run = run_material_proposal(
+        bundle(),
+        FixedProvider(
+            {
+                "materials": [
+                    {
+                        "source_ids": [1],
+                        "attachment_id": "file-1",
+                        "category_id": "lectures",
+                        "subject_ids": ["math"],
+                        "assignment_ids": [],
+                        "reason": "",
+                        "uncertain": False,
+                    }
+                ]
+            }
+        ),
+    )
+    assert run.status == "proposed"
+    assert "model_uncertain" in run.proposals[0].uncertainty
+    assert run.proposals[0].reason
+
+
 def test_rejects_oversized_attachment():
     oversized = bundle()
     message = oversized.messages[0]
