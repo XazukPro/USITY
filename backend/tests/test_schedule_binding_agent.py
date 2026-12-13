@@ -70,6 +70,23 @@ def test_binds_subject_alias_to_next_future_lesson():
     assert run.proposals[0].source_ids == (7,)
 
 
+def test_next_lesson_with_model_date_uses_schedule_and_requests_review():
+    provider = FixedProvider(
+        {
+            "subject_mention": "матану",
+            "subgroup_mentions": [],
+            "deadline_kind": "next_lesson",
+            "deadline_date": "2026-11-11",
+            "source_ids": [7],
+        }
+    )
+    run = run_schedule_binding(
+        bundle(), provider, datetime.fromisoformat("2026-11-08T12:00:00+03:00")
+    )
+    assert run.proposals[0].fields["lesson_id"] == "math-1"
+    assert "model_date_requires_review" in run.proposals[0].uncertainty
+
+
 def test_rejects_hallucinated_source_id():
     provider = FixedProvider(
         {
@@ -104,4 +121,3 @@ def test_marks_past_explicit_deadline_for_admin_review():
 
     assert run.proposals[0].fields["lesson_id"] is None
     assert "past_deadline" in run.proposals[0].uncertainty
-

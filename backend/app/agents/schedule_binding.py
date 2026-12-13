@@ -130,7 +130,10 @@ def _read_response(raw: str, message_ids: frozenset[int]) -> dict:
         raise ValueError("subgroup mentions are invalid")
     if response["deadline_kind"] not in ("next_lesson", "date", "none"):
         raise ValueError("deadline kind is invalid")
-    if response["deadline_kind"] == "date":
+    if response["deadline_kind"] == "date" or (
+        response["deadline_kind"] == "next_lesson"
+        and response["deadline_date"] is not None
+    ):
         if not isinstance(response["deadline_date"], str):
             raise ValueError("deadline date is invalid")
         datetime.fromisoformat(response["deadline_date"] + "T00:00:00")
@@ -286,6 +289,11 @@ def run_schedule_binding(
     )
     candidates = _subject_candidates(bundle, response["subject_mention"], evidence)
     uncertainty: list[str] = []
+    if (
+        response["deadline_kind"] == "next_lesson"
+        and response["deadline_date"] is not None
+    ):
+        uncertainty.append("model_date_requires_review")
     subject_id = candidates[0] if len(candidates) == 1 else None
     if subject_id is None:
         uncertainty.append("subject_missing_or_ambiguous")
