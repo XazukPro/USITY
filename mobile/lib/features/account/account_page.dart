@@ -5,8 +5,6 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'telegram_page.dart';
-
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../data/usity_api.dart';
@@ -217,52 +215,6 @@ class _AccountState extends State<AccountPage> {
     invitation.clear();
   }
 
-  Future<void> choose() async {
-    final groups = Map<String, int>.from(profile!['choices'] as Map);
-    final result = await showModalBottomSheet<Map<String, int>>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: StatefulBuilder(
-          builder: (context, update) => ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.all(Metrics.space5),
-            children: [
-              const Text('Подгруппы по предметам', style: TypeScale.title),
-              for (final s in profile!['subjects'])
-                DropdownButtonFormField<int>(
-                  initialValue: groups[s['name']] ?? 0,
-                  decoration: InputDecoration(labelText: s['name'] as String),
-                  items: [
-                    const DropdownMenuItem(value: 0, child: Text('Пропустить')),
-                    for (var n = 1; n <= s['groups']; n++)
-                      DropdownMenuItem(value: n, child: Text('Подгруппа $n')),
-                  ],
-                  onChanged: (v) => update(() {
-                    if (v == 0) {
-                      groups.remove(s['name']);
-                    } else {
-                      groups[s['name'] as String] = v!;
-                    }
-                  }),
-                ),
-              const SizedBox(height: Metrics.space4),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, groups),
-                child: const Text('Сохранить'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (result != null && mounted) {
-      await api.chooseGroups(result);
-      profile = await loadProfile();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context), hasSession = api.token.isNotEmpty;
@@ -380,62 +332,26 @@ class _AccountState extends State<AccountPage> {
                   _ => 'Студент',
                 }, style: TypeScale.heading),
                 const SizedBox(height: Metrics.space3),
-                if (data['role'] == 'owner')
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.send_outlined),
-                    label: const Text('Подключить Telegram'),
-                    onPressed: busy
-                        ? null
-                        : () => Navigator.push<void>(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => TelegramPage(
-                                api: api,
-                                groupId: data['group_id'] as String,
-                              ),
-                            ),
-                          ),
-                  ),
                 button('Открыть расписание', () async {
                   final scheduleApi = client(api.token);
-                  final denied = await Navigator.push<bool>(
+                  final result = await Navigator.push<String>(
                     context,
                     MaterialPageRoute(
                       builder: (_) =>
                           AccountPlannerPage(api: scheduleApi, profile: data),
                     ),
                   );
-                  if (denied == true) {
+                  if (result == 'logout') {
+                    await clear();
+                  } else if (result == 'denied') {
                     profile = null;
                     await storage.delete(key: '$key.profile');
                     profile = await loadProfile();
                   }
                 }),
-                if ((data['subjects'] as List).isNotEmpty)
-                  TextButton(
-                    onPressed: busy ? null : () => run(choose),
-                    child: const Text('Выбрать подгруппы'),
-                  ),
-                if (data['invite_url'] case final String url)
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.copy),
-                    label: const Text('Скопировать приглашение'),
-                    onPressed: busy
-                        ? null
-                        : () => run(() async {
-                            await Clipboard.setData(ClipboardData(text: url));
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Приглашение скопировано'),
-                                ),
-                              );
-                            }
-                          }),
-                  ),
               ],
             ],
-            if (hasSession)
+            if (hasSession && data?['group_id'] == null)
               TextButton(
                 onPressed: busy
                     ? null

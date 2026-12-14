@@ -1,8 +1,6 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/tokens.dart';
-import '../design/gallery.dart';
 import '../design/catalog_card.dart';
 import '../domain/day_plan.dart';
 import '../domain/group_setup.dart';
@@ -50,6 +48,7 @@ class SettingsPage extends StatelessWidget {
     this.onSubgroups,
     this.onSubjectAliases,
     this.onScheduleImport,
+    this.onInvite,
   });
   final VoidCallback? onReview, onExit;
   final DemoPlan? plan;
@@ -61,6 +60,7 @@ class SettingsPage extends StatelessWidget {
   final VoidCallback? onSubgroups;
   final VoidCallback? onSubjectAliases;
   final VoidCallback? onScheduleImport;
+  final VoidCallback? onInvite;
   final int pending;
 
   Future<void> _theme(BuildContext context, ThemePreference? pref) async {
@@ -264,6 +264,8 @@ class SettingsPage extends StatelessWidget {
               row(Icons.sync, 'Синхронизировать', tap: onRefresh),
             if (onTelegram != null)
               row(Icons.send_outlined, 'Telegram', tap: onTelegram),
+            if (onInvite != null)
+              row(Icons.link, 'Пригласить в группу', tap: onInvite),
             if (onScheduleImport != null)
               row(
                 Icons.upload_file_outlined,
@@ -350,17 +352,6 @@ class SettingsPage extends StatelessWidget {
         if (onCreateGroup != null)
           group([
             row(Icons.group_add_outlined, 'Демо старосты', tap: onCreateGroup),
-          ]),
-        if (kDebugMode)
-          group([
-            row(
-              Icons.palette_outlined,
-              'Галерея компонентов',
-              tap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => const DesignGallery()),
-              ),
-            ),
           ]),
       ],
     );

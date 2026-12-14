@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:usity/main.dart';
 import 'package:usity/design/components.dart';
+import 'package:usity/design/gallery.dart';
 import 'package:usity/shell/tabs.dart';
 
 void main() {
@@ -34,7 +35,8 @@ void main() {
     await tester.pumpWidget(const UsityApp());
     await tester.tap(find.text('Настройки'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Галерея компонентов'));
+    expect(find.text('Галерея компонентов'), findsNothing);
+    await tester.pumpWidget(const MaterialApp(home: DesignGallery()));
     await tester.pumpAndSettle();
     final action = find.byWidgetPredicate(
       (w) => w is TaskCheck && w.label == 'Забрать справку',
