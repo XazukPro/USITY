@@ -14,6 +14,7 @@ import '../account/subject_aliases_page.dart';
 import 'demo_tasks.dart';
 import 'planner_page.dart';
 import 'lesson_detail.dart';
+import 'ics_import_page.dart';
 
 class AccountPlannerPage extends StatefulWidget {
   const AccountPlannerPage({
@@ -396,6 +397,36 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                     },
                     onAccount: () => Navigator.pop(context),
                     onRefresh: sync,
+                    onScheduleImport: canReview
+                        ? () async {
+                            final changed = await Navigator.push<bool>(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => IcsImportPage(
+                                  api: widget.api,
+                                  groupId: group,
+                                ),
+                              ),
+                            );
+                            if (changed == true && mounted) {
+                              try {
+                                final fresh = await widget.api.account();
+                                if (!mounted) return;
+                                setState(() {
+                                  widget.profile.addAll(fresh);
+                                });
+                                await plan?.changeSubgroups(widget.profile);
+                                await sync();
+                              } on Exception catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(
+                                    context,
+                                  ).showSnackBar(SnackBar(content: Text('$e')));
+                                }
+                              }
+                            }
+                          }
+                        : null,
                     onSubjectAliases: widget.profile['role'] == 'owner'
                         ? () => Navigator.push<void>(
                             context,

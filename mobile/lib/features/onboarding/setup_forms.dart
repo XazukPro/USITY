@@ -73,7 +73,9 @@ class _SubjectState extends State<SubjectForm> {
       Wrap(
         spacing: Metrics.space2,
         children: [
-          for (final kind in LessonKind.values)
+          for (final kind in LessonKind.values.where(
+            (kind) => kind != LessonKind.unspecified,
+          ))
             FilterChip(
               label: Text(kind.label),
               selected: kinds.contains(kind),

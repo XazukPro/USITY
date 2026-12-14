@@ -15,6 +15,7 @@ from app.group_access import (
     audience_visible_to,
     subject_group_counts,
 )
+from app.ics_import import install_ics_import
 from app.mail_codes import LoginMail
 from app.material_library import (
     BlobCleanup,
@@ -29,6 +30,7 @@ from app.models import (
     AssignmentSubgroup,
     Completion,
     Draft,
+    GroupDetails,
     Lesson,
     LessonDetails,
     utc_now,
@@ -103,6 +105,7 @@ def create_app(database_url, *, login_mail=None):
     install_material_library(app, DB, Member)
     install_proposal_review(app, DB, Member)
     install_review_photo(app, DB, Member)
+    install_ics_import(app, DB, Member)
 
     @app.get("/me")
     def profile(db: DB, member: Member):
@@ -165,6 +168,11 @@ def create_app(database_url, *, login_mail=None):
     @app.post("/groups/{group_id}/lessons", status_code=201)
     def create_lesson(group_id: str, body: LessonInput, db: DB, member: Member):
         require_group(member, group_id, admin=True)
+        db.scalar(
+            select(GroupDetails)
+            .where(GroupDetails.group_id == group_id)
+            .with_for_update()
+        )
         lesson = Lesson(group_id=group_id, **body.model_dump())
         db.add(lesson)
         db.commit()

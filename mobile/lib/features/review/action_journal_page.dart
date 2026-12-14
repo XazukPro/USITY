@@ -12,6 +12,7 @@ String _label(String action) => switch (action) {
   'homework_restored' => 'Восстановлено ДЗ',
   'material_published' => 'Опубликован материал',
   'material_removed' => 'Удалён материал',
+  'schedule_imported' => 'Импортировано расписание',
   _ => 'Событие',
 };
 
