@@ -34,6 +34,18 @@ def migrate(url):
                     for column in inspect(conn).get_columns("assignments")
                 ):
                     statements = []
+                if path.stem == "009_photo_ocr_alternative":
+                    columns = {
+                        column["name"]
+                        for column in inspect(conn).get_columns("telegram_photos")
+                    }
+                    statements = [
+                        statement for statement in statements
+                        if not any(
+                            f"ADD COLUMN {name} " in statement
+                            for name in columns
+                        )
+                    ]
                 for statement in statements:
                     if statement.strip():
                         conn.exec_driver_sql(statement)

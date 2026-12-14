@@ -905,6 +905,31 @@ class _ReviewEditorState extends State<ReviewEditor> {
                             : message['ocr_raw'] as String,
                       ),
                     ],
+                    if (message['ocr_alternative'] is String &&
+                        (message['ocr_alternative'] as String).isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      const Text('Результат GigaChat'),
+                      SelectableText(message['ocr_alternative'] as String),
+                      if (message['ocr_raw'] is String &&
+                          (message['ocr_raw'] as String).trim() !=
+                              (message['ocr_alternative'] as String)
+                                  .trim()) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'Результаты отличаются. Сверьте слова и числа с фотографией.',
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          _ocrDifferences(
+                            message['ocr_raw'] as String,
+                            message['ocr_alternative'] as String,
+                          ),
+                        ),
+                      ],
+                    ],
                     if (message['id'] is int &&
                         message['attachments'] is List &&
                         (message['attachments'] as List).any(
@@ -1051,4 +1076,19 @@ class _ReviewPhotoState extends State<_ReviewPhoto> {
       },
     );
   }
+}
+
+String _ocrDifferences(String first, String second) {
+  final token = RegExp(r'[A-Za-zА-Яа-яЁё0-9]+');
+  Set<String> words(String value) => token
+      .allMatches(value.toLowerCase())
+      .map((match) => match.group(0)!)
+      .toSet();
+  final a = words(first);
+  final b = words(second);
+  final differences = {
+    ...a.difference(b),
+    ...b.difference(a),
+  }.take(20).join(', ');
+  return differences.isEmpty ? '' : 'Различаются: $differences';
 }
