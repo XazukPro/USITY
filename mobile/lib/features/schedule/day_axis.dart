@@ -14,11 +14,15 @@ class DayAxis extends StatefulWidget {
     required this.plan,
     required this.openLesson,
     required this.editTask,
+    this.onSettings,
+    this.canManageSchedule = false,
   });
   final DateTime day, now;
   final DemoPlan plan;
   final ValueChanged<LessonOccurrence> openLesson;
   final ValueChanged<PersonalPlanTask> editTask;
+  final VoidCallback? onSettings;
+  final bool canManageSchedule;
   @override
   State<DayAxis> createState() => _AxisState();
 }
@@ -104,7 +108,38 @@ class _AxisState extends State<DayAxis> {
     while (keys.length < groups.length) {
       keys.add(GlobalKey());
     }
-    if (groups.isEmpty) return const Center(child: Text('Пар нет'));
+    if (groups.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(Metrics.space5),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'На этот день ничего не запланировано',
+                textAlign: TextAlign.center,
+                style: TypeScale.heading,
+              ),
+              const SizedBox(height: Metrics.space2),
+              Text(
+                widget.canManageSchedule
+                    ? 'Выберите другой день или импортируйте расписание в настройках. Личную задачу можно добавить кнопкой «+».'
+                    : 'Выберите другой день. Проверьте подгруппы в настройках или добавьте личную задачу кнопкой «+».',
+                textAlign: TextAlign.center,
+                style: TypeScale.callout.copyWith(color: p.inkMuted),
+              ),
+              if (widget.onSettings != null) ...[
+                const SizedBox(height: Metrics.space3),
+                TextButton(
+                  onPressed: widget.onSettings,
+                  child: const Text('Открыть настройки'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
     return DragTarget<PersonalPlanTask>(
       onAcceptWithDetails: (d) => widget.plan.move(d.data, preview.value),
       builder: (_, _, _) => SingleChildScrollView(

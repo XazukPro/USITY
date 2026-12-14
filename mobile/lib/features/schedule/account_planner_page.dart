@@ -387,6 +387,8 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                     plan: p,
                     onMaterials: openMaterials,
                     manualHomework: manualHomework,
+                    onEmptySettings: () => setState(() => tab = 3),
+                    canManageSchedule: canReview,
                   ),
                   DemoTasks(
                     plan: p,

@@ -18,8 +18,12 @@ class PlannerPage extends StatefulWidget {
     this.initialDay,
     this.onMaterials,
     this.manualHomework,
+    this.onEmptySettings,
+    this.canManageSchedule = false,
   });
   final ManualHomeworkConfig? manualHomework;
+  final VoidCallback? onEmptySettings;
+  final bool canManageSchedule;
   final DateTime? initialDay;
   final ValueChanged<String>? onMaterials;
   final DateTime today;
@@ -261,6 +265,8 @@ class _PlannerPageState extends State<PlannerPage> {
                           plan: widget.plan,
                           openLesson: lesson,
                           editTask: edit,
+                          onSettings: widget.onEmptySettings,
+                          canManageSchedule: widget.canManageSchedule,
                         ),
                 ),
               ),
