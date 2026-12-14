@@ -96,7 +96,7 @@ def create_app(database_url, *, login_mail=None):
             yield session
 
     DB = Annotated[Session, Depends(database)]
-    install_accounts(app, DB, login_mail or LoginMail.configured())
+    Identity = install_accounts(app, DB, login_mail or LoginMail.configured())
 
     def current_member(db: DB, authorization: Annotated[str | None, Header()] = None):
         return authenticate(db, authorization)
@@ -105,7 +105,7 @@ def create_app(database_url, *, login_mail=None):
     install_material_library(app, DB, Member)
     install_proposal_review(app, DB, Member)
     install_review_photo(app, DB, Member)
-    install_ics_import(app, DB, Member)
+    install_ics_import(app, DB, Member, Identity)
 
     @app.get("/me")
     def profile(db: DB, member: Member):

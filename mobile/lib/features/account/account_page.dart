@@ -216,10 +216,16 @@ class _AccountState extends State<AccountPage> {
     draft ??= await Navigator.push<GroupSetup>(
       context,
       MaterialPageRoute(
-        builder: (_) => OwnerWizard(today: DateTime.now(), server: true),
+        builder: (_) =>
+            OwnerWizard(today: DateTime.now(), server: true, api: api),
       ),
     );
-    if (!mounted || draft == null) return;
+    if (!mounted) return;
+    if (draft == null) {
+      // Reconcile an interrupted response: group creation may have committed.
+      profile = await loadProfile();
+      return;
+    }
     // A timed-out POST may have committed. Reconcile before retry.
     profile = await loadProfile();
     if (profile!['group_id'] == null) {

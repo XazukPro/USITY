@@ -231,3 +231,5 @@ def install_accounts(app, DB, mail):
         details.semester = semester
         db.commit()
         return profile(db, session.user_id)
+
+    return Identity

@@ -116,6 +116,68 @@ def semester():
     }
 
 
+def test_group_created_atomically_from_ics_and_retry_is_idempotent(stand):
+    import base64
+    from copy import deepcopy
+
+    client, _, _ = stand
+    auth = login(stand, "ics-owner")
+    content = base64.b64encode(
+        (
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
+            "UID:test-course\r\nDTSTART;TZID=Europe/Moscow:20261201T083000\r\n"
+            "DTEND;TZID=Europe/Moscow:20261201T100500\r\nSUMMARY:Математика\r\n"
+            "RRULE:FREQ=WEEKLY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        ).encode()
+    ).decode()
+    assert (
+        client.post(
+            "/account/group-import/preview", json={"content": content}
+        ).status_code
+        == 401
+    )
+    preview = client.post(
+        "/account/group-import/preview", headers=auth, json={"content": content}
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["occurrence_count"] == 2
+    assert client.get("/account", headers=auth).json()["group_id"] is None
+    payload = {
+        "name": "Тестовая группа",
+        "start": "2026-09-01",
+        "end": "2027-01-31",
+        "alternating": True,
+        "import_id": "group-import-test",
+        "content": content,
+        "series": preview.json()["series"],
+    }
+    broken = deepcopy(payload)
+    broken["series"][0]["occurrences"][0]["end"] = broken["series"][0]["occurrences"][
+        0
+    ]["start"]
+    response = client.post("/account/group-import", headers=auth, json=broken)
+    assert response.status_code == 422, response.text
+    assert client.get("/account", headers=auth).json()["group_id"] is None
+    response = client.post("/account/group-import", headers=auth, json=payload)
+    assert response.status_code == 200, response.text
+    assert response.json()["created"] == 2
+    group_id = response.json()["group_id"]
+    assert (
+        client.post("/account/group-import", headers=auth, json=payload).json()
+        == response.json()
+    )
+    changed = deepcopy(payload)
+    changed["name"] = "Другие данные"
+    assert (
+        client.post("/account/group-import", headers=auth, json=changed).status_code
+        == 409
+    )
+    lessons = client.get(f"/groups/{group_id}/lessons", headers=auth)
+    assert lessons.status_code == 200 and len(lessons.json()) == 2
+    assert all(lesson["kind"] == "unspecified" for lesson in lessons.json())
+    assert client.get("/account", headers=auth).json()["role"] == "owner"
+
+
 def test_otp_consumption_throttle_expiry_and_logout(stand):
     c, inbox, url = stand
     auth = login(stand, "a")
