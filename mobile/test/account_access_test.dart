@@ -7,8 +7,50 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:usity/data/usity_api.dart';
 import 'package:usity/features/account/account_page.dart';
+import 'package:usity/features/onboarding/intro_guide.dart';
 
 void main() {
+  testWidgets('first-time user chooses introduction before login', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    bool completed = false;
+    GuideRole? role;
+    UsityApi api(String session) => UsityApi(
+      baseUrl: 'https://example.test',
+      token: session,
+      client: MockClient((_) async => http.Response('{}', 200)),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, update) => IntroPreference(
+            completed: completed,
+            role: role,
+            complete: (next) async {
+              update(() {
+                role = next;
+                completed = true;
+              });
+            },
+            child: AccountPage(
+              baseUrl: 'https://example.test',
+              apiFactory: api,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Кто вы в группе?'), findsOneWidget);
+    expect(find.text('Вход по email'), findsNothing);
+    await tester.tap(find.text('Я студент'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Пропустить'));
+    await tester.pumpAndSettle();
+    expect(role, GuideRole.student);
+    expect(find.text('Вход по email'), findsOneWidget);
+  });
   testWidgets(
     'restored group session opens schedule directly and logout clears it',
     (tester) async {
