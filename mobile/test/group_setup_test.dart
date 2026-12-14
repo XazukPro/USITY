@@ -154,6 +154,16 @@ void main() {
       await tap('Настройки');
       expect(find.text('Староста · 1 участник'), findsOneWidget);
       expect(find.text('Подключение пропущено'), findsOneWidget);
+      await t.drag(
+        find
+            .ancestor(
+              of: find.text('Выйти из демо').last,
+              matching: find.byType(ListView),
+            )
+            .first,
+        const Offset(0, -180),
+      );
+      await t.pumpAndSettle();
       await tap('Выйти из демо');
       await tap('Выйти');
       await tap('Расписание');

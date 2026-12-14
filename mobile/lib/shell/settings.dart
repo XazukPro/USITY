@@ -4,6 +4,7 @@ import '../theme/tokens.dart';
 import '../design/catalog_card.dart';
 import '../domain/day_plan.dart';
 import '../domain/group_setup.dart';
+import '../features/onboarding/intro_guide.dart';
 
 import 'package:flutter/services.dart';
 
@@ -150,6 +151,7 @@ class SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pref = context.dependOnInheritedWidgetOfExactType<ThemePreference>();
+    final intro = IntroPreference.maybeOf(context);
     final p = Palette.of(context);
     Widget group(List<Widget> rows) => Padding(
       padding: const EdgeInsets.only(bottom: Metrics.space3),
@@ -206,9 +208,11 @@ class SettingsPage extends StatelessWidget {
     );
     final isDemo = plan != null;
     Widget content() => ListView(
-      padding: const EdgeInsets.symmetric(
-        horizontal: Metrics.space5,
-        vertical: Metrics.space2,
+      padding: const EdgeInsets.fromLTRB(
+        Metrics.space5,
+        Metrics.space2,
+        Metrics.space5,
+        96,
       ),
       children: [
         Container(
@@ -339,6 +343,23 @@ class SettingsPage extends StatelessWidget {
             value: themeLabels[pref?.mode ?? ThemeMode.system],
             tap: () => _theme(context, pref),
           ),
+          if (intro != null)
+            row(
+              Icons.menu_book_outlined,
+              'Знакомство с приложением',
+              value: intro.role?.label,
+              tap: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => IntroGuide(
+                    onFinish: (role) async {
+                      await intro.complete(role);
+                      if (context.mounted) Navigator.pop(context);
+                    },
+                  ),
+                ),
+              ),
+            ),
         ]),
         if (onExit != null)
           group([

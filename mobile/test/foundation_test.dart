@@ -52,4 +52,28 @@ void main() {
     expect(find.text('Позвонить в деканат'), findsOneWidget);
     expect(find.text('Задачи пересекаются'), findsNothing);
   });
+
+  testWidgets('selected introduction is saved and available after restart', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(UsityApp(preferences: prefs));
+    await tester.tap(find.text('Настройки'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Знакомство с приложением'), 200);
+    await tester.tap(find.text('Знакомство с приложением'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Я староста'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Пропустить'));
+    await tester.pumpAndSettle();
+    expect(prefs.getString('intro.role'), 'owner');
+    expect(prefs.getBool('intro.completed'), isTrue);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(UsityApp(preferences: prefs));
+    await tester.tap(find.text('Настройки'));
+    await tester.pumpAndSettle();
+    expect(find.text('Староста'), findsWidgets);
+  });
 }

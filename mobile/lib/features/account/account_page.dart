@@ -11,6 +11,7 @@ import '../../data/usity_api.dart';
 import '../../domain/group_setup.dart';
 import '../../theme/tokens.dart';
 import '../onboarding/owner_wizard.dart';
+import '../onboarding/intro_guide.dart';
 import '../schedule/account_planner_page.dart';
 import '../materials/live_materials.dart';
 
@@ -245,6 +246,10 @@ class _AccountState extends State<AccountPage> {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context), hasSession = api.token.isNotEmpty;
+    final intro = IntroPreference.maybeOf(context);
+    if (!busy && !hasSession && intro != null && !intro.completed) {
+      return IntroGuide(onFinish: intro.complete);
+    }
     Widget button(String label, Future<void> Function() action) => FilledButton(
       onPressed: busy ? null : () => run(action),
       child: Text(label),
