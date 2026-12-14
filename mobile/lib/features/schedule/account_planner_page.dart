@@ -23,9 +23,11 @@ class AccountPlannerPage extends StatefulWidget {
     super.key,
     required this.api,
     required this.profile,
+    this.onSessionEnd,
   });
   final UsityApi api;
   final Map<String, dynamic> profile;
+  final ValueChanged<String>? onSessionEnd;
   @override
   State<AccountPlannerPage> createState() => _AccountPlannerState();
 }
@@ -159,7 +161,11 @@ class _AccountPlannerState extends State<AccountPlannerPage>
     if (!mounted) return;
     final nav = Navigator.of(context), route = ModalRoute.of(context);
     nav.popUntil((r) => r == route || r.isFirst);
-    nav.pop('denied');
+    if (widget.onSessionEnd != null) {
+      widget.onSessionEnd!('denied');
+    } else {
+      nav.pop('denied');
+    }
   }
 
   @override
@@ -408,7 +414,11 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                         ),
                       );
                       if (loggedOut == true && context.mounted) {
-                        Navigator.pop(context, 'logout');
+                        if (widget.onSessionEnd != null) {
+                          widget.onSessionEnd!('logout');
+                        } else {
+                          Navigator.pop(context, 'logout');
+                        }
                       }
                     },
                     onRefresh: sync,

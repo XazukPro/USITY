@@ -9,6 +9,57 @@ import 'package:usity/data/usity_api.dart';
 import 'package:usity/features/account/account_page.dart';
 
 void main() {
+  testWidgets(
+    'restored group session opens schedule directly and logout clears it',
+    (tester) async {
+      final key =
+          'usity.session.${Uri.encodeComponent('https://example.test')}';
+      FlutterSecureStorage.setMockInitialValues({key: 'session'});
+      UsityApi api(String session) => UsityApi(
+        baseUrl: 'https://example.test',
+        token: session,
+        client: MockClient(
+          (request) async => http.Response(
+            jsonEncode({
+              'email': 'student@example.test',
+              'group_id': 'group',
+              'group_name': 'Группа',
+              'role': 'student',
+              'subjects': [],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AccountPage(
+            baseUrl: 'https://example.test',
+            apiFactory: api,
+            plannerBuilder: (_, _, end) => Scaffold(
+              body: Column(
+                children: [
+                  const Text('Расписание'),
+                  TextButton(
+                    onPressed: () => end('logout'),
+                    child: const Text('Тест выхода'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Расписание'), findsOneWidget);
+      expect(find.text('Открыть расписание'), findsNothing);
+      await tester.tap(find.text('Тест выхода'));
+      await tester.pumpAndSettle();
+      expect(find.text('Вход по email'), findsOneWidget);
+      expect(await const FlutterSecureStorage().read(key: key), isNull);
+    },
+  );
   testWidgets('a lost code response still allows login and joining', (
     tester,
   ) async {
@@ -34,7 +85,7 @@ void main() {
           joined = true;
           return http.Response('{}', 200);
         }
-          return http.Response(
+        return http.Response(
           jsonEncode({
             'email': 'student@example.test',
             'group_id': joined ? 'group' : null,
@@ -42,14 +93,19 @@ void main() {
             'role': joined ? 'student' : null,
             'subjects': [],
           }),
-            200,
-            headers: {'content-type': 'application/json; charset=utf-8'},
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
         );
       }),
     );
     await tester.pumpWidget(
       MaterialApp(
-        home: AccountPage(baseUrl: 'https://example.test', apiFactory: api),
+        home: AccountPage(
+          baseUrl: 'https://example.test',
+          apiFactory: api,
+          plannerBuilder: (_, profile, _) =>
+              Text('Расписание · ${profile['group_name']}'),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -68,7 +124,8 @@ void main() {
     await tester.enterText(find.byType(TextField), 'usity://join/$token');
     await tester.tap(find.text('Вступить в группу'));
     await tester.pumpAndSettle();
-    expect(find.text('Тестовая группа'), findsOneWidget);
+    expect(find.text('Расписание · Тестовая группа'), findsOneWidget);
+    expect(find.text('Открыть расписание'), findsNothing);
     expect(paths, [
       '/auth/code',
       '/auth/verify',
