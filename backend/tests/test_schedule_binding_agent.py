@@ -354,6 +354,51 @@ def test_model_date_without_literal_evidence_requires_review():
     assert "model_date_requires_review" in run.proposals[0].uncertainty
 
 
+def test_weekday_deadline_does_not_choose_an_earlier_lesson():
+    from dataclasses import replace
+
+    original = bundle()
+    event = replace(
+        original,
+        messages=(
+            replace(
+                original.messages[0],
+                text="К четвергу надо матан: с 66 по 666 номер",
+                sent_at="2026-11-09T12:00:00+03:00",
+            ),
+        ),
+        lessons=(
+            *original.lessons,
+            {
+                "id": "math-thursday",
+                "subject_id": "math",
+                "starts_at": "2026-11-12T09:00:00+03:00",
+                "subgroup_ids": [],
+            },
+        ),
+    )
+    provider = FixedProvider(
+        {
+            "subject_mention": "матан",
+            "subgroup_mentions": [],
+            "deadline_kind": "next_lesson",
+            "deadline_date": None,
+            "source_ids": [7],
+        }
+    )
+    proposal = run_schedule_binding(
+        event, provider, datetime.fromisoformat("2026-11-09T13:00:00+03:00")
+    ).proposals[0]
+    assert proposal.fields["lesson_id"] == "math-thursday"
+    assert "model_date_requires_review" in proposal.uncertainty
+    no_thursday = replace(event, lessons=original.lessons)
+    proposal = run_schedule_binding(
+        no_thursday, provider, datetime.fromisoformat("2026-11-09T13:00:00+03:00")
+    ).proposals[0]
+    assert proposal.fields["lesson_id"] is None
+    assert "no_future_matching_lesson" in proposal.uncertainty
+
+
 def test_ignored_explicit_deadline_requires_review():
     from dataclasses import replace
 

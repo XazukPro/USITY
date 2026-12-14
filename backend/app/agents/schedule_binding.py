@@ -3,8 +3,9 @@
 import json
 import re
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from app.agents.contracts import AgentProposal, AgentRun, EventBundle
 from app.agents.date_evidence import contains_explicit_date
@@ -305,6 +306,34 @@ def _future_lessons(
     return [lesson for _time, lesson in sorted(matching, key=lambda pair: pair[0])]
 
 
+def _relative_weekday(bundle, source_ids):
+    pattern = (
+        r"\bк\s+(понедельнику|вторнику|среде|четвергу|пятнице|субботе|воскресенью)\b"
+    )
+    weekdays = {
+        "понедельнику": 0,
+        "вторнику": 1,
+        "среде": 2,
+        "четвергу": 3,
+        "пятнице": 4,
+        "субботе": 5,
+        "воскресенью": 6,
+    }
+    found = []
+    for message in bundle.messages:
+        if message.id not in source_ids:
+            continue
+        text = message.text + "\n" + (message.ocr_corrected or message.ocr_raw or "")
+        for match in re.finditer(pattern, text, re.IGNORECASE):
+            sent = datetime.fromisoformat(message.sent_at)
+            if sent.tzinfo is None:
+                return None
+            day = sent.astimezone(ZoneInfo("Europe/Moscow")).date()
+            target = weekdays[match.group(1).lower()]
+            found.append(day + timedelta(days=(target - day.weekday()) % 7))
+    return found[0] if len(found) == 1 else None
+
+
 def run_schedule_binding(
     bundle: EventBundle, llm: LlmProvider, now: datetime
 ) -> AgentRun:
@@ -367,6 +396,7 @@ def run_schedule_binding(
             re.IGNORECASE,
         )
     )
+    relative_day = _relative_weekday(bundle, source_ids)
     if (
         (
             response["deadline_kind"] == "next_lesson"
@@ -405,12 +435,29 @@ def run_schedule_binding(
         deadline_date = (
             response["deadline_date"] if response["deadline_kind"] == "date" else None
         )
+        if relative_day:
+            deadline_date = relative_day.isoformat()
+            if "model_date_requires_review" not in uncertainty:
+                uncertainty.append("model_date_requires_review")
+        unresolved_deadline = (
+            deadline_hint and not deadline_date and not relative_day
+        ) or (
+            deadline_date is not None
+            and not relative_day
+            and not contains_explicit_date(
+                evidence, datetime.fromisoformat(deadline_date).date()
+            )
+        )
+        if unresolved_deadline:
+            # A date was mentioned, but cannot be safely resolved. Never show the
+            # next lesson as though it matched that date.
+            uncertainty.append("deadline_unresolved")
         if (
             deadline_date
             and datetime.fromisoformat(deadline_date + "T00:00:00").date() < now.date()
         ):
             uncertainty.append("past_deadline")
-        else:
+        elif not unresolved_deadline:
             lessons = _future_lessons(
                 bundle, subject_id, subgroup_ids, now, deadline_date
             )
