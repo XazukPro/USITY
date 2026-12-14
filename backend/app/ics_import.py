@@ -338,8 +338,6 @@ def install_ics_import(app, DB, Member):
         for item in body.series:
             if not item.selected:
                 continue
-            if item.kind is None:
-                raise HTTPException(422, "Выберите тип каждого импортируемого занятия")
             source = original[item.id]
             if len(item.occurrences) != len(source["occurrences"]):
                 raise HTTPException(422, "Неверное количество повторений")
@@ -351,13 +349,13 @@ def install_ics_import(app, DB, Member):
                     "id": next_id,
                     "name": item.subject,
                     "groups": 0,
-                    "kinds": [],
+                    "kinds": ["lecture", "seminar", "lab"] if item.kind is None else [],
                     "aliases": [],
                 }
                 next_id += 1
                 subjects.append(subject)
                 by_name[item.subject.casefold()] = subject
-            if item.kind not in subject["kinds"]:
+            if item.kind is not None and item.kind not in subject["kinds"]:
                 subject["kinds"].append(item.kind)
             subject["groups"] = max(subject.get("groups", 0), item.subgroup or 0)
             for occurrence, src in zip(
@@ -381,7 +379,10 @@ def install_ics_import(app, DB, Member):
                         old.ends_at != end
                         or old.teacher != item.teacher
                         or old.location != item.location
-                        or (info.kind if info else None) != item.kind
+                        or (
+                            item.kind is not None
+                            and (info.kind if info else None) != item.kind
+                        )
                     ):
                         conflicting += 1
                         if len(conflict_examples) < 30:
@@ -411,7 +412,9 @@ def install_ics_import(app, DB, Member):
                 db.add(lesson)
                 db.flush()
                 info = LessonDetails(
-                    lesson_id=lesson.id, kind=item.kind, subgroup=item.subgroup
+                    lesson_id=lesson.id,
+                    kind=item.kind or "unspecified",
+                    subgroup=item.subgroup,
                 )
                 db.add(info)
                 existing[key] = (lesson, info)

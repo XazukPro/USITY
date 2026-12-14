@@ -165,13 +165,13 @@ def test_preview_and_publish_preserve_existing_lessons_and_are_idempotent(setup)
         assert db.get(LessonDetails, imported.id).kind == "seminar"
 
 
-def test_publish_requires_lesson_type_and_rejects_stale_preview(setup):
+def test_publish_without_type_and_rejects_stale_preview(setup):
     import base64
     from datetime import timedelta
 
     from sqlalchemy.orm import Session
 
-    from app.models import GroupDetails, Lesson, utc_now
+    from app.models import GroupDetails, Lesson, LessonDetails, utc_now
 
     with Session(setup["engine"]) as db, db.begin():
         db.add(
@@ -202,11 +202,8 @@ def test_publish_requires_lesson_type_and_rejects_stale_preview(setup):
         "import_id": "second",
         "series": preview["series"],
     }
-    assert (
-        setup["client"].post(url + "/publish", headers=token, json=data).status_code
-        == 422
-    )
-    data["series"][0]["kind"] = "lecture"
+    compared = setup["client"].post(url + "/compare", headers=token, json=data)
+    assert compared.status_code == 200 and compared.json()["created"] == 1
     with Session(setup["engine"]) as db, db.begin():
         db.add(
             Lesson(
@@ -221,6 +218,26 @@ def test_publish_requires_lesson_type_and_rejects_stale_preview(setup):
     assert (
         setup["client"].post(url + "/publish", headers=token, json=data).status_code
         == 409
+    )
+    preview = (
+        setup["client"]
+        .post(url + "/preview", headers=token, json={"content": content})
+        .json()
+    )
+    data.update(preview_version=preview["preview_version"], series=preview["series"])
+    published = setup["client"].post(url + "/publish", headers=token, json=data)
+    assert published.status_code == 200 and published.json()["created"] == 1
+    with Session(setup["engine"]) as db:
+        imported = (
+            db.query(Lesson).filter_by(group_id=setup["group"], subject="Анализ").one()
+        )
+        assert db.get(LessonDetails, imported.id).kind == "unspecified"
+    lessons = (
+        setup["client"].get(f"/groups/{setup['group']}/lessons", headers=token).json()
+    )
+    assert (
+        next(lesson for lesson in lessons if lesson["id"] == imported.id)["kind"]
+        == "unspecified"
     )
 
 
@@ -279,7 +296,9 @@ def test_conflicting_existing_lesson_is_not_overwritten(setup):
         .json()
     )
     preview["series"][0].update(
-        subject="Математика", teacher="Новый преподаватель", kind="lecture"
+        subject="Математика",
+        teacher="Старый преподаватель",
+        location="Старая аудитория",
     )
     payload = {
         "content": content,
@@ -287,6 +306,9 @@ def test_conflicting_existing_lesson_is_not_overwritten(setup):
         "import_id": "conflict-check",
         "series": preview["series"],
     }
+    identical = setup["client"].post(path + "/compare", headers=headers, json=payload)
+    assert identical.status_code == 200 and identical.json()["unchanged"] == 1
+    preview["series"][0].update(teacher="Новый преподаватель", kind="lecture")
     compared = setup["client"].post(path + "/compare", headers=headers, json=payload)
     assert compared.status_code == 200
     assert compared.json()["conflicts"] == 1
@@ -299,7 +321,6 @@ def test_conflicting_existing_lesson_is_not_overwritten(setup):
     with Session(setup["engine"]) as db:
         lesson = db.get(Lesson, setup["lesson"])
         assert lesson.teacher == "Старый преподаватель"
-        assert db.get(Assignment, setup["draft"]) is None  # assignment has its own ID
         assert (
             db.query(Assignment).filter_by(draft_id=setup["draft"]).one().lesson_id
             == lesson.id

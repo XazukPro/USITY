@@ -154,10 +154,6 @@ class _IcsPreviewPageState extends State<IcsPreviewPage> {
       setState(() => error = 'Выберите хотя бы одно занятие.');
       return;
     }
-    if (selected.any((s) => s['kind'] == null)) {
-      setState(() => error = 'Выберите тип каждого импортируемого занятия.');
-      return;
-    }
     setState(() {
       busy = true;
       error = null;
@@ -276,7 +272,7 @@ class _IcsPreviewPageState extends State<IcsPreviewPage> {
           ),
           const SizedBox(height: Metrics.space2),
           const Text(
-            'Откройте каждую запись, выберите тип пары и исправьте данные. Совпадения и ДЗ не изменятся.',
+            'Проверьте записи и при необходимости исправьте данные. Тип занятия можно оставить неуказанным. Совпадения и ДЗ не изменятся.',
           ),
           for (final warning in (widget.preview['warnings'] as List? ?? []))
             Padding(
@@ -313,7 +309,7 @@ class _IcsPreviewPageState extends State<IcsPreviewPage> {
                       '${series[i]['location']}',
                     if (series[i]['subgroup'] != null)
                       'подгруппа ${series[i]['subgroup']}',
-                    if (series[i]['kind'] == null) 'Выберите тип',
+                    if (series[i]['kind'] == null) 'Тип не указан',
                     if ((series[i]['existing_count'] as int? ?? 0) > 0)
                       'Совпадения до правок: ${series[i]['existing_count']}',
                   ].join(' · '),
@@ -501,14 +497,16 @@ class _SeriesEditorState extends State<_SeriesEditor> {
         ),
         DropdownButtonFormField<String>(
           key: const Key('ics-kind'),
-          initialValue: kind,
+          initialValue: kind ?? '',
           decoration: const InputDecoration(labelText: 'Тип занятия'),
           items: const [
+            DropdownMenuItem(value: '', child: Text('Не указан')),
             DropdownMenuItem(value: 'lecture', child: Text('Лекция')),
             DropdownMenuItem(value: 'seminar', child: Text('Практика')),
             DropdownMenuItem(value: 'lab', child: Text('Лабораторная')),
           ],
-          onChanged: (value) => setState(() => kind = value),
+          onChanged: (value) =>
+              setState(() => kind = value == '' ? null : value),
         ),
         Row(
           children: [

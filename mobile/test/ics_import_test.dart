@@ -8,7 +8,7 @@ import 'package:usity/data/usity_api.dart';
 import 'package:usity/features/schedule/ics_import_page.dart';
 
 void main() {
-  testWidgets('preview requires type, lets admin edit, then publishes', (
+  testWidgets('preview allows missing type and publishes edited subject', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(800, 1400);
@@ -75,10 +75,6 @@ void main() {
     await tester.tap(find.text('МатАн'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('ics-subject')), 'Математика');
-    await tester.tap(find.byKey(const Key('ics-kind')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Практика').last);
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Сохранить'));
     await tester.pumpAndSettle();
     expect(find.text('Математика'), findsOneWidget);
@@ -87,7 +83,7 @@ void main() {
     await tester.tap(find.text('Применить'));
     await tester.pumpAndSettle();
     expect((sent!['series'] as List)[0]['subject'], 'Математика');
-    expect((sent!['series'] as List)[0]['kind'], 'seminar');
+    expect((sent!['series'] as List)[0]['kind'], isNull);
     expect(find.textContaining('Добавлено занятий: 1'), findsOneWidget);
     api.close();
   });

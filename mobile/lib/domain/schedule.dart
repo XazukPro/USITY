@@ -11,7 +11,7 @@ class HomeworkItem {
   final int version;
 }
 
-enum LessonKind { lecture, seminar, lab }
+enum LessonKind { lecture, seminar, lab, unspecified }
 
 enum ResourceKind { note, pdf, link }
 
