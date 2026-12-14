@@ -4,15 +4,23 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../design/components.dart';
 import '../../design/lesson_appearance.dart';
+import '../../data/usity_api.dart';
 import '../../domain/day_plan.dart';
 import '../../domain/group_setup.dart';
 import '../../theme/tokens.dart';
+import '../schedule/ics_import_page.dart';
 import 'setup_forms.dart';
 
 class OwnerWizard extends StatefulWidget {
-  const OwnerWizard({super.key, required this.today, this.server = false});
+  const OwnerWizard({
+    super.key,
+    required this.today,
+    this.server = false,
+    this.api,
+  });
   final bool server;
   final DateTime today;
+  final UsityApi? api;
   @override
   State<OwnerWizard> createState() => _OwnerWizardState();
 }
@@ -160,6 +168,18 @@ class _OwnerWizardState extends State<OwnerWizard> {
     if (chosen != null && mounted) await slot(null, chosen);
   }
 
+  Future<void> importSchedule() async {
+    final api = widget.api;
+    if (api == null || !valid) return;
+    final created = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => IcsImportPage(api: api, groupSetup: draft),
+      ),
+    );
+    if (created == true && mounted) Navigator.pop(context, draft);
+  }
+
   Future<void> copy(String value) async {
     await Clipboard.setData(ClipboardData(text: value));
     if (mounted) {
@@ -259,6 +279,15 @@ class _OwnerWizardState extends State<OwnerWizard> {
             onSelectionChanged: (v) =>
                 setState(() => draft.alternating = v.single),
           ),
+          if (widget.server && widget.api != null) ...[
+            const SizedBox(height: Metrics.space5),
+            OutlinedButton.icon(
+              key: const Key('create-group-import'),
+              onPressed: valid ? importSchedule : null,
+              icon: const Icon(Icons.upload_file_outlined),
+              label: const Text('Импортировать расписание .ics'),
+            ),
+          ],
         ];
       case 1:
         return [
@@ -541,7 +570,9 @@ class _OwnerWizardState extends State<OwnerWizard> {
                           }
                         },
                   child: Text(
-                    step == 2 && widget.server
+                    step == 0 && widget.server && widget.api != null
+                        ? 'Настроить вручную'
+                        : step == 2 && widget.server
                         ? 'Подтвердить расписание'
                         : step == 4
                         ? 'Готово'

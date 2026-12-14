@@ -1,6 +1,7 @@
 """Bounded iCalendar preview. No persistence or model inference happens here."""
 
 import re
+import secrets
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -177,7 +178,7 @@ def parse_calendar(data: bytes):
     return {"series": result, "warnings": sorted(warnings), "occurrence_count": count}
 
 
-def install_ics_import(app, DB, Member):
+def install_ics_import(app, DB, Member, Identity):
     import base64
     import binascii
     import hashlib
@@ -186,11 +187,19 @@ def install_ics_import(app, DB, Member):
     from typing import Annotated, Literal
 
     from fastapi import HTTPException
-    from pydantic import Field, StringConstraints
+    from pydantic import Field, StringConstraints, model_validator
     from sqlalchemy import select
 
     from app.auth import require_group
-    from app.models import ActionEvent, GroupDetails, Lesson, LessonDetails
+    from app.models import (
+        Account,
+        ActionEvent,
+        GroupDetails,
+        Lesson,
+        LessonDetails,
+        Membership,
+        StudyGroup,
+    )
     from app.schemas import InputModel
 
     class Upload(InputModel):
@@ -222,6 +231,24 @@ def install_ics_import(app, DB, Member):
         )
         preview_version: str = Field(min_length=64, max_length=64)
         series: list[Series] = Field(min_length=1, max_length=300)
+
+    class GroupImport(Upload):
+        name: Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+        ]
+        start: date
+        end: date
+        alternating: bool
+        import_id: str = Field(
+            min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$"
+        )
+        series: list[Series] = Field(min_length=1, max_length=300)
+
+        @model_validator(mode="after")
+        def semester_dates(self):
+            if not 0 <= (self.end - self.start).days <= 366:
+                raise ValueError("Семестр должен укладываться в год")
+            return self
 
     def parse(content):
         try:
@@ -291,7 +318,7 @@ def install_ics_import(app, DB, Member):
         ]
         return result
 
-    def apply(group_id, body, db, member, *, compare_only):
+    def apply(group_id, body, db, member, *, compare_only, setup_hash=None):
         require_group(member, group_id, admin=True)
         payload = body.model_dump(mode="json")
         payload_hash = hashlib.sha256(
@@ -429,6 +456,8 @@ def install_ics_import(app, DB, Member):
             "conflicts": conflicting,
             "conflict_examples": conflict_examples,
         }
+        if setup_hash is not None and not created:
+            raise HTTPException(422, "Выберите хотя бы одно занятие с датой")
         if compare_only:
             db.rollback()
             return result
@@ -440,7 +469,11 @@ def install_ics_import(app, DB, Member):
                 actor=member.user_id,
                 checked_by=member.user_id,
                 checked_at=datetime.now(UTC),
-                details={"payload_hash": payload_hash, "result": result},
+                details={
+                    "payload_hash": payload_hash,
+                    "result": result,
+                    **({"setup_hash": setup_hash} if setup_hash else {}),
+                },
             )
         )
         db.commit()
@@ -453,3 +486,69 @@ def install_ics_import(app, DB, Member):
     @app.post("/groups/{group_id}/schedule-import/publish")
     def publish(group_id: str, body: Publication, db: DB, member: Member):
         return apply(group_id, body, db, member, compare_only=False)
+
+    @app.post("/account/group-import/preview")
+    def group_import_preview(body: Upload, db: DB, session: Identity):
+        if db.get(Membership, session.user_id):
+            raise HTTPException(409, "Вы уже состоите в группе")
+        result = parse(body.content)
+        result["subjects"] = []
+        return result
+
+    @app.post("/account/group-import")
+    def create_group_import(body: GroupImport, db: DB, session: Identity):
+        uid = session.user_id
+        db.scalar(select(Account).where(Account.id == uid).with_for_update())
+        setup_hash = hashlib.sha256(
+            json.dumps(
+                body.model_dump(mode="json"), sort_keys=True, ensure_ascii=False
+            ).encode()
+        ).hexdigest()
+        member = db.get(Membership, uid)
+        if member is not None:
+            event = db.scalar(
+                select(ActionEvent).where(
+                    ActionEvent.group_id == member.group_id,
+                    ActionEvent.event_key == "schedule_import:" + body.import_id,
+                    ActionEvent.actor == uid,
+                )
+            )
+            if (
+                member.role == "owner"
+                and event
+                and event.details.get("setup_hash") == setup_hash
+            ):
+                return {"group_id": member.group_id, **event.details["result"]}
+            raise HTTPException(409, "Вы уже состоите в группе")
+        # Validate before allocating a group; subsequent writes commit together.
+        parse(body.content)
+        group = StudyGroup()
+        db.add(group)
+        db.flush()
+        details = GroupDetails(
+            group_id=group.id,
+            name=body.name,
+            invite_nonce=secrets.token_hex(16),
+            semester={
+                "name": body.name,
+                "start": body.start.isoformat(),
+                "end": body.end.isoformat(),
+                "alternating": body.alternating,
+                "subjects": [],
+                "slots": [],
+            },
+        )
+        member = Membership(user_id=uid, group_id=group.id, role="owner")
+        db.add_all([details, member])
+        db.flush()
+        version = state(db, group.id)[2]
+        publication = Publication(
+            content=body.content,
+            import_id=body.import_id,
+            preview_version=version,
+            series=body.series,
+        )
+        result = apply(
+            group.id, publication, db, member, compare_only=False, setup_hash=setup_hash
+        )
+        return {"group_id": group.id, **result}

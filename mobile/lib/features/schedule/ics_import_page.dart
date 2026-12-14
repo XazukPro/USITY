@@ -6,12 +6,19 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../data/usity_api.dart';
+import '../../domain/group_setup.dart';
 import '../../theme/tokens.dart';
 
 class IcsImportPage extends StatefulWidget {
-  const IcsImportPage({super.key, required this.api, required this.groupId});
+  const IcsImportPage({
+    super.key,
+    required this.api,
+    this.groupId,
+    this.groupSetup,
+  }) : assert((groupId == null) != (groupSetup == null));
   final UsityApi api;
-  final String groupId;
+  final String? groupId;
+  final GroupSetup? groupSetup;
   @override
   State<IcsImportPage> createState() => _IcsImportPageState();
 }
@@ -51,7 +58,9 @@ class _IcsImportPageState extends State<IcsImportPage> {
       final preview = Map<String, dynamic>.from(
         await widget.api.request(
           'POST',
-          '/groups/${widget.groupId}/schedule-import/preview',
+          widget.groupSetup == null
+              ? '/groups/${widget.groupId}/schedule-import/preview'
+              : '/account/group-import/preview',
           {'content': content},
         ) as Map,
       );
@@ -61,6 +70,7 @@ class _IcsImportPageState extends State<IcsImportPage> {
           builder: (_) => IcsPreviewPage(
             api: widget.api,
             groupId: widget.groupId,
+            groupSetup: widget.groupSetup,
             content: content,
             preview: preview,
           ),
@@ -90,8 +100,10 @@ class _IcsImportPageState extends State<IcsImportPage> {
           'Выберите файл .ics из университетского приложения. Проверьте занятия перед импортом.',
         ),
         const SizedBox(height: Metrics.space4),
-        const Text(
-          'Существующие пары и прикреплённые ДЗ сохранятся. Совпадающие или отличающиеся пары не заменяются автоматически.',
+        Text(
+          widget.groupSetup == null
+              ? 'Существующие пары и прикреплённые ДЗ сохранятся. Совпадающие или отличающиеся пары не заменяются автоматически.'
+              : 'Группа и расписание будут созданы после проверки и подтверждения.',
         ),
         const SizedBox(height: Metrics.space5),
         FilledButton(
@@ -111,12 +123,15 @@ class IcsPreviewPage extends StatefulWidget {
   const IcsPreviewPage({
     super.key,
     required this.api,
-    required this.groupId,
+    this.groupId,
+    this.groupSetup,
     required this.content,
     required this.preview,
   });
   final UsityApi api;
-  final String groupId, content;
+  final String? groupId;
+  final GroupSetup? groupSetup;
+  final String content;
   final Map<String, dynamic> preview;
   @override
   State<IcsPreviewPage> createState() => _IcsPreviewPageState();
@@ -160,11 +175,69 @@ class _IcsPreviewPageState extends State<IcsPreviewPage> {
     });
     final payload = <String, dynamic>{
       'content': widget.content,
-      'preview_version': widget.preview['preview_version'],
       'import_id': importId,
       'series': series,
     };
     try {
+      final setup = widget.groupSetup;
+      if (setup != null) {
+        final semesterStart = setup.start.toIso8601String().substring(0, 10);
+        final semesterEnd = setup.end.toIso8601String().substring(0, 10);
+        final selectedDates = selected.expand(
+          (item) => (item['occurrences'] as List).where(
+            (entry) => (entry as Map)['selected'] != false,
+          ),
+        );
+        final count = selected.fold<int>(
+          0,
+          (total, item) =>
+              total +
+              (item['occurrences'] as List)
+                  .where((entry) => (entry as Map)['selected'] != false)
+                  .length,
+        );
+        if (count == 0) {
+          setState(() => error = 'Выберите хотя бы одно занятие с датой.');
+          return;
+        }
+        final outside = selectedDates.where((entry) {
+          final date = ((entry as Map)['start'] as String).substring(0, 10);
+          return date.compareTo(semesterStart) < 0 ||
+              date.compareTo(semesterEnd) > 0;
+        }).length;
+        final agree = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Создать группу?'),
+            content: Text(
+              'Группа «${setup.name.trim()}». Выбрано занятий: $count.'
+              '${outside > 0 ? '\nВне дат семестра: $outside. Они тоже будут добавлены; при необходимости вернитесь и измените даты семестра.' : ''}'
+              '\nПроверьте даты и названия перед созданием.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Назад'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Создать группу'),
+              ),
+            ],
+          ),
+        );
+        if (agree != true || !mounted) return;
+        payload.addAll({
+          'name': setup.name.trim(),
+          'start': setup.start.toIso8601String().substring(0, 10),
+          'end': setup.end.toIso8601String().substring(0, 10),
+          'alternating': setup.alternating,
+        });
+        await widget.api.request('POST', '/account/group-import', payload);
+        if (mounted) Navigator.pop(context, true);
+        return;
+      }
+      payload['preview_version'] = widget.preview['preview_version'];
       final compared = Map<String, dynamic>.from(
         await widget.api.request(
           'POST',
@@ -271,8 +344,10 @@ class _IcsPreviewPageState extends State<IcsPreviewPage> {
             'Найдено записей: ${series.length} · занятий: ${widget.preview['occurrence_count']}',
           ),
           const SizedBox(height: Metrics.space2),
-          const Text(
-            'Проверьте записи и при необходимости исправьте данные. Тип занятия можно оставить неуказанным. Совпадения и ДЗ не изменятся.',
+          Text(
+            widget.groupSetup == null
+                ? 'Проверьте записи и при необходимости исправьте данные. Тип занятия можно оставить неуказанным. Совпадения и ДЗ не изменятся.'
+                : 'Проверьте и исправьте записи, снимите ненужные даты. Тип занятия можно оставить неуказанным.',
           ),
           for (final warning in (widget.preview['warnings'] as List? ?? []))
             Padding(
@@ -329,7 +404,13 @@ class _IcsPreviewPageState extends State<IcsPreviewPage> {
           const SizedBox(height: Metrics.space4),
           FilledButton(
             onPressed: busy ? null : publish,
-            child: Text(busy ? 'Импортируем…' : 'Импортировать'),
+            child: Text(
+              busy
+                  ? 'Импортируем…'
+                  : widget.groupSetup == null
+                  ? 'Импортировать'
+                  : 'Продолжить',
+            ),
           ),
         ],
       ),
