@@ -429,7 +429,7 @@ class _ReviewPageState extends State<ReviewPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Проверка ДЗ'),
+      title: const Text('Проверка и журнал'),
       actions: [
         IconButton(
           tooltip: 'Журнал действий',

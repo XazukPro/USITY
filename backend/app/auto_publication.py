@@ -98,7 +98,12 @@ def apply_changes(db, draft):
 
     data = deepcopy(draft.proposal_set or {})
     runs = data.get("runs", [])
-    if any(run.get("status") == "error" for run in runs):
+    if any(run.get("status") == "error" for run in runs) or any(
+        proposal.get("proposal_type") == "duplicate_conflict"
+        or proposal.get("uncertainty")
+        for run in runs
+        for proposal in run.get("proposals", [])
+    ):
         return 0
     applied = 0
     for run_index, run in enumerate(runs):

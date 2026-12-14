@@ -280,6 +280,19 @@ class _ActionDetailState extends State<_ActionDetail> {
               style: Theme.of(context).textTheme.titleLarge,
             ),
             const SizedBox(height: 12),
+            Text(
+              value['actor'] == 'system'
+                  ? 'Выполнено автоматически'
+                  : 'Изменено администратором',
+            ),
+            if (value['created_at'] is String)
+              Text('Время: ${value['created_at']}'),
+            if (details['text'] is String)
+              Text('На момент события: ${details['text']}'),
+            if (details['previous'] is Map &&
+                (details['previous'] as Map)['text'] is String)
+              Text('Было: ${(details['previous'] as Map)['text']}'),
+            const SizedBox(height: 8),
             if (assignment != null) ...[
               Text('ДЗ: ${assignment['text']}'),
               if (lesson != null)
@@ -319,9 +332,36 @@ class _ActionDetailState extends State<_ActionDetail> {
                 children: [
                   for (final run in runs)
                     if (run is Map)
-                      ListTile(
+                      ExpansionTile(
                         title: Text(_agentLabel(run['agent_id'])),
                         subtitle: Text(_agentStatus(run['status'])),
+                        children: [
+                          for (final proposal
+                              in (run['proposals'] as List? ?? []))
+                            if (proposal is Map)
+                              ListTile(
+                                title: Text(
+                                  '${proposal['reason'] ?? 'Предложение'}',
+                                ),
+                                subtitle: proposal['fields'] is Map
+                                    ? Text(
+                                        (proposal['fields'] as Map).entries
+                                            .where(
+                                              (entry) =>
+                                                  entry.value != null &&
+                                                  [
+                                                    'text',
+                                                    'new_text',
+                                                    'new_due_date',
+                                                    'kind',
+                                                  ].contains(entry.key),
+                                            )
+                                            .map((entry) => '${entry.value}')
+                                            .join(' · '),
+                                      )
+                                    : null,
+                              ),
+                        ],
                       ),
                 ],
               ),
