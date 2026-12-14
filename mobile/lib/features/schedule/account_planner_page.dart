@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../data/offline_plan.dart';
 import '../../data/usity_api.dart';
@@ -11,6 +12,7 @@ import '../materials/live_materials.dart';
 import '../review/review_page.dart';
 import '../account/telegram_page.dart';
 import '../account/subject_aliases_page.dart';
+import '../account/account_details_page.dart';
 import 'demo_tasks.dart';
 import 'planner_page.dart';
 import 'lesson_detail.dart';
@@ -157,7 +159,7 @@ class _AccountPlannerState extends State<AccountPlannerPage>
     if (!mounted) return;
     final nav = Navigator.of(context), route = ModalRoute.of(context);
     nav.popUntil((r) => r == route || r.isFirst);
-    nav.pop(true);
+    nav.pop('denied');
   }
 
   @override
@@ -395,8 +397,37 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                       'admin' => 'Администратор',
                       _ => 'Студент',
                     },
-                    onAccount: () => Navigator.pop(context),
+                    onAccount: () async {
+                      final loggedOut = await Navigator.push<bool>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => AccountDetailsPage(
+                            profile: widget.profile,
+                            api: widget.api,
+                          ),
+                        ),
+                      );
+                      if (loggedOut == true && context.mounted) {
+                        Navigator.pop(context, 'logout');
+                      }
+                    },
                     onRefresh: sync,
+                    onInvite: widget.profile['invite_url'] is String
+                        ? () async {
+                            await Clipboard.setData(
+                              ClipboardData(
+                                text: widget.profile['invite_url'] as String,
+                              ),
+                            );
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Приглашение скопировано'),
+                                ),
+                              );
+                            }
+                          }
+                        : null,
                     onScheduleImport: canReview
                         ? () async {
                             final changed = await Navigator.push<bool>(
