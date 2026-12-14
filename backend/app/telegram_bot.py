@@ -113,7 +113,13 @@ def create_router(engine):
 
 
 async def _process_loop(
-    engine, provider, model_version, downloader=None, ocr=None, photo_storage=None
+    engine,
+    provider,
+    model_version,
+    downloader=None,
+    ocr=None,
+    photo_storage=None,
+    auto_publish=False,
 ):
     while True:
         try:
@@ -126,6 +132,7 @@ async def _process_loop(
                 downloader=downloader,
                 ocr=ocr,
                 photo_storage=photo_storage,
+                auto_publish=auto_publish,
             )
         except Exception:
             LOG.exception("Telegram inbox processing failed; will retry")
@@ -164,7 +171,15 @@ async def run():
     else:
         photo_storage = None
     worker = asyncio.create_task(
-        _process_loop(engine, provider, provider.model, downloader, ocr, photo_storage)
+        _process_loop(
+            engine,
+            provider,
+            provider.model,
+            downloader,
+            ocr,
+            photo_storage,
+            auto_publish=os.getenv("USITY_AUTOPUBLISH", "false").lower() == "true",
+        )
     )
     try:
         async with Bot(os.environ["USITY_TELEGRAM_BOT_TOKEN"]) as bot:

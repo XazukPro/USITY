@@ -3,7 +3,7 @@ from typing import Annotated
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from sqlalchemy import exists, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.orm import Session
 
 from app.accounts import install_accounts
@@ -16,8 +16,15 @@ from app.group_access import (
     subject_group_counts,
 )
 from app.mail_codes import LoginMail
-from app.material_library import install_material_library
+from app.material_library import (
+    BlobCleanup,
+    Material,
+    _drain,
+    _storage,
+    install_material_library,
+)
 from app.models import (
+    ActionEvent,
     Assignment,
     AssignmentSubgroup,
     Completion,
@@ -31,6 +38,7 @@ from app.review_photo import install_review_photo
 from app.schemas import (
     CompletionInput,
     DecisionInput,
+    JournalHomeworkDecision,
     LessonInput,
     ManualAssignmentInput,
 )
@@ -42,6 +50,33 @@ def lesson_json(lesson):
         key: getattr(lesson, key)
         for key in ("id", "subject", "starts_at", "ends_at", "teacher", "location")
     }
+
+
+def _review_needed(draft):
+    data = draft.proposal_set or {}
+    summary = data.get("summary") or {}
+    runs = data.get("runs", [])
+    if (
+        not summary
+        or summary.get("state") == "waiting"
+        or any(run.get("status") == "error" for run in runs)
+    ):
+        return True
+    proposals = [proposal for run in runs for proposal in run.get("proposals", [])]
+    if any(
+        proposal.get("proposal_type")
+        in {"material", "assignment_change", "duplicate_conflict"}
+        and not proposal.get("decision")
+        for proposal in proposals
+    ):
+        return True
+    if summary.get("homework") and not summary.get("auto_publication"):
+        return True
+    automatic = summary.get("auto_publication") or any(
+        (proposal.get("decision") or {}).get("action") == "automatic"
+        for proposal in proposals
+    )
+    return not bool(automatic)
 
 
 def create_app(database_url, *, login_mail=None):
@@ -78,10 +113,21 @@ def create_app(database_url, *, login_mail=None):
         }
         if member.role in ("owner", "admin"):
             data["subject_group_counts"] = subject_group_counts(db, member.group_id)
-            data["pending_review_count"] = db.scalar(
+            pending = db.scalars(
+                select(Draft).where(
+                    Draft.group_id == member.group_id, Draft.status == "pending"
+                )
+            )
+            data["pending_review_count"] = sum(
+                1 for draft in pending if _review_needed(draft)
+            )
+            data["pending_review_count"] += db.scalar(
                 select(func.count())
-                .select_from(Draft)
-                .where(Draft.group_id == member.group_id, Draft.status == "pending")
+                .select_from(ActionEvent)
+                .where(
+                    ActionEvent.group_id == member.group_id,
+                    ActionEvent.checked_at.is_(None),
+                )
             )
         return data
 
@@ -124,6 +170,273 @@ def create_app(database_url, *, login_mail=None):
         db.commit()
         return lesson_json(lesson)
 
+    @app.get("/groups/{group_id}/action-journal")
+    def action_journal(group_id: str, db: DB, member: Member):
+        require_group(member, group_id, admin=True)
+        rows = db.scalars(
+            select(ActionEvent)
+            .where(ActionEvent.group_id == group_id)
+            .order_by(ActionEvent.created_at.desc(), ActionEvent.id.desc())
+            .limit(200)
+        )
+        return [
+            {
+                key: getattr(row, key)
+                for key in (
+                    "id",
+                    "draft_id",
+                    "action",
+                    "details",
+                    "actor",
+                    "created_at",
+                    "checked_by",
+                    "checked_at",
+                )
+            }
+            for row in rows
+        ]
+
+    @app.get("/groups/{group_id}/action-journal/{event_id}")
+    def action_event(group_id: str, event_id: str, db: DB, member: Member):
+        require_group(member, group_id, admin=True)
+        event = db.scalar(
+            select(ActionEvent).where(
+                ActionEvent.group_id == group_id, ActionEvent.id == event_id
+            )
+        )
+        if event is None:
+            raise HTTPException(404, "Событие не найдено")
+        draft = db.get(Draft, event.draft_id) if event.draft_id else None
+        if draft and draft.group_id != group_id:
+            raise HTTPException(404, "Событие не найдено")
+        assignment_id = event.details.get("assignment_id")
+        assignment = db.get(Assignment, assignment_id) if assignment_id else None
+        if assignment and assignment.group_id != group_id:
+            assignment = None
+        groups = (
+            list(
+                db.scalars(
+                    select(AssignmentSubgroup.subgroup).where(
+                        AssignmentSubgroup.assignment_id == assignment.id
+                    )
+                )
+            )
+            if assignment
+            else []
+        )
+        return {
+            "id": event.id,
+            "action": event.action,
+            "details": event.details,
+            "actor": event.actor,
+            "created_at": event.created_at,
+            "checked_by": event.checked_by,
+            "checked_at": event.checked_at,
+            "draft": {
+                key: getattr(draft, key)
+                for key in (
+                    "id",
+                    "text",
+                    "version",
+                    "status",
+                    "source_context",
+                    "model_output",
+                    "model_version",
+                    "prompt_version",
+                    "proposal_set",
+                )
+            }
+            if draft
+            else None,
+            "assignment": {
+                "id": assignment.id,
+                "text": assignment.text,
+                "lesson_id": assignment.lesson_id,
+                "version": assignment.version,
+                "cancelled": assignment.cancelled_at is not None,
+                "subgroups": groups,
+            }
+            if assignment
+            else None,
+        }
+
+    @app.post("/groups/{group_id}/action-journal/{event_id}/checked")
+    def check_action_event(group_id: str, event_id: str, db: DB, member: Member):
+        require_group(member, group_id, admin=True)
+        event = db.scalar(
+            select(ActionEvent)
+            .where(ActionEvent.group_id == group_id, ActionEvent.id == event_id)
+            .with_for_update()
+        )
+        if event is None:
+            raise HTTPException(404, "Событие не найдено")
+        if event.checked_at is None:
+            event.checked_by = member.user_id
+            event.checked_at = utc_now()
+            db.commit()
+        return {"checked_by": event.checked_by, "checked_at": event.checked_at}
+
+    @app.post("/groups/{group_id}/action-journal/{event_id}/material/remove")
+    def remove_journal_material(group_id: str, event_id: str, db: DB, member: Member):
+        require_group(member, group_id, admin=True)
+        event = db.scalar(
+            select(ActionEvent)
+            .where(ActionEvent.group_id == group_id, ActionEvent.id == event_id)
+            .with_for_update()
+        )
+        if event is None:
+            raise HTTPException(404, "Событие не найдено")
+        if event.action != "material_published":
+            raise HTTPException(422, "Событие не относится к материалу")
+        material = db.scalar(
+            select(Material)
+            .where(
+                Material.group_id == group_id,
+                Material.id == event.details.get("material_id"),
+                Material.scope == "group",
+            )
+            .with_for_update()
+        )
+        if material is None:
+            raise HTTPException(409, "Материал уже удалён")
+        key = material.blob_key
+        if key:
+            db.add(BlobCleanup(blob_key=key, due=utc_now()))
+            material.blob_key = None
+        db.add(
+            ActionEvent(
+                group_id=group_id,
+                draft_id=event.draft_id,
+                event_key="admin:" + uuid4().hex,
+                action="material_removed",
+                actor=member.user_id,
+                checked_by=member.user_id,
+                checked_at=utc_now(),
+                details={
+                    "material_id": material.id,
+                    "title": material.title,
+                    "category": material.category,
+                    "subjects": material.subjects,
+                },
+            )
+        )
+        event.checked_by = member.user_id
+        event.checked_at = utc_now()
+        db.delete(material)
+        db.commit()
+        if key:
+            _drain(db, _storage(app, db), key)
+        return {"deleted": True}
+
+    @app.post("/groups/{group_id}/action-journal/{event_id}/homework")
+    def correct_journal_homework(
+        group_id: str,
+        event_id: str,
+        body: JournalHomeworkDecision,
+        db: DB,
+        member: Member,
+    ):
+        require_group(member, group_id, admin=True)
+        event = db.scalar(
+            select(ActionEvent).where(
+                ActionEvent.group_id == group_id, ActionEvent.id == event_id
+            )
+        )
+        if event is None:
+            raise HTTPException(404, "Событие не найдено")
+        assignment_id = event.details.get("assignment_id")
+        if (
+            event.action
+            not in {
+                "homework_published",
+                "homework_corrected",
+                "homework_cancelled",
+                "homework_restored",
+            }
+            or not assignment_id
+        ):
+            raise HTTPException(422, "Событие не относится к ДЗ")
+        assignment = db.scalar(
+            select(Assignment)
+            .where(Assignment.id == assignment_id, Assignment.group_id == group_id)
+            .with_for_update()
+        )
+        if assignment is None:
+            raise HTTPException(404, "ДЗ не найдено")
+        if assignment.version != body.expected_version or (
+            (body.action == "restore") != (assignment.cancelled_at is not None)
+        ):
+            raise HTTPException(409, "ДЗ уже изменено; обновите журнал")
+        previous = {
+            "text": assignment.text,
+            "lesson_id": assignment.lesson_id,
+            "version": assignment.version,
+        }
+        if body.action == "update":
+            lesson = db.scalar(
+                select(Lesson)
+                .where(Lesson.id == body.lesson_id, Lesson.group_id == group_id)
+                .with_for_update()
+            )
+            if lesson is None or lesson.starts_at <= utc_now():
+                raise HTTPException(422, "Выберите будущую пару этой группы")
+            audience = assignment_audience(db, lesson, body.subgroups)
+            assignment.text = body.text
+            assignment.lesson_id = lesson.id
+            db.execute(
+                delete(AssignmentSubgroup).where(
+                    AssignmentSubgroup.assignment_id == assignment.id
+                )
+            )
+            db.add_all(
+                AssignmentSubgroup(assignment_id=assignment.id, subgroup=g)
+                for g in audience
+            )
+        elif body.action == "cancel":
+            assignment.cancelled_at = utc_now()
+            audience = []
+        else:
+            assignment.cancelled_at = None
+            audience = list(
+                db.scalars(
+                    select(AssignmentSubgroup.subgroup).where(
+                        AssignmentSubgroup.assignment_id == assignment.id
+                    )
+                )
+            )
+        assignment.version += 1
+        db.add(
+            ActionEvent(
+                group_id=group_id,
+                draft_id=event.draft_id,
+                event_key="admin:" + uuid4().hex,
+                action={
+                    "update": "homework_corrected",
+                    "cancel": "homework_cancelled",
+                    "restore": "homework_restored",
+                }[body.action],
+                actor=member.user_id,
+                checked_by=member.user_id,
+                checked_at=utc_now(),
+                details={
+                    "assignment_id": assignment.id,
+                    "previous": previous,
+                    "text": assignment.text,
+                    "lesson_id": assignment.lesson_id,
+                    "subgroups": audience,
+                    "assignment_version": assignment.version,
+                },
+            )
+        )
+        event.checked_by = member.user_id
+        event.checked_at = utc_now()
+        db.commit()
+        return {
+            "assignment_id": assignment.id,
+            "version": assignment.version,
+            "cancelled": assignment.cancelled_at is not None,
+        }
+
     @app.get("/groups/{group_id}/review")
     def review(group_id: str, db: DB, member: Member):
         require_group(member, group_id, admin=True)
@@ -147,6 +460,7 @@ def create_app(database_url, *, login_mail=None):
                 .where(Draft.group_id == group_id, Draft.status == "pending")
                 .order_by(Draft.created_at, Draft.id)
             )
+            if _review_needed(row)
         ]
 
     @app.post("/groups/{group_id}/review/{draft_id}/decision")
@@ -163,6 +477,10 @@ def create_app(database_url, *, login_mail=None):
         summary = (
             (current_draft.proposal_set or {}).get("summary") if current_draft else None
         )
+        if summary is not None and summary.get("auto_publication"):
+            raise HTTPException(
+                409, "ДЗ уже опубликовано автоматически; измените его в журнале"
+            )
         if body.action == "approve" and summary is not None:
             if not summary.get("homework"):
                 raise HTTPException(422, "Это предложение не является новым ДЗ")

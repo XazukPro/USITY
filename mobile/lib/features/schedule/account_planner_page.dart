@@ -348,8 +348,8 @@ class _AccountPlannerState extends State<AccountPlannerPage>
             if (canReview && (snap?.pendingReviewCount ?? 0) > 0)
               ListTile(
                 leading: const Icon(Icons.fact_check_outlined),
-                title: Text('На проверке: ${snap!.pendingReviewCount}'),
-                subtitle: const Text('Проверьте черновики перед публикацией'),
+                title: Text('Нужно проверить: ${snap!.pendingReviewCount}'),
+                subtitle: const Text('Откройте события и уточнения'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: review,
               ),

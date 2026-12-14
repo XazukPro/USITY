@@ -66,3 +66,23 @@ class ManualAssignmentInput(InputModel):
     subgroups: list[Annotated[int, Field(strict=True, ge=1, le=100)]] = Field(
         default_factory=list, max_length=100
     )
+
+
+class JournalHomeworkDecision(InputModel):
+    action: Literal["update", "cancel", "restore"]
+    expected_version: int = Field(ge=1, strict=True)
+    text: Text | None = None
+    lesson_id: Identifier | None = None
+    subgroups: list[Annotated[int, Field(strict=True, ge=1, le=100)]] = Field(
+        default_factory=list, max_length=100
+    )
+
+    @model_validator(mode="after")
+    def valid_action(self):
+        if self.action == "update" and (self.text is None or self.lesson_id is None):
+            raise ValueError("Укажите текст и пару")
+        if self.action in {"cancel", "restore"} and (
+            self.text is not None or self.lesson_id is not None or self.subgroups
+        ):
+            raise ValueError("Отмена не содержит новых данных")
+        return self
