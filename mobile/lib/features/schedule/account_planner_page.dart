@@ -421,6 +421,8 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                         } else {
                           Navigator.pop(context, 'logout');
                         }
+                      } else if (loggedOut == false && context.mounted) {
+                        setState(() {});
                       }
                     },
                     onRefresh: sync,

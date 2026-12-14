@@ -20,6 +20,80 @@ class AccountDetailsPage extends StatefulWidget {
 class _AccountDetailsPageState extends State<AccountDetailsPage> {
   bool busy = false;
 
+  Future<void> transferOwnership() async {
+    setState(() => busy = true);
+    try {
+      final result = await widget.api.request(
+        'GET',
+        '/account/ownership-candidates',
+      );
+      if (!mounted) return;
+      final candidates = (result as List).cast<Map<String, dynamic>>();
+      final candidate = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Выберите нового старосту'),
+          children: [
+            if (candidates.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('В группе пока нет других участников.'),
+              ),
+            for (final item in candidates)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, item),
+                child: Text(item['email'] as String),
+              ),
+          ],
+        ),
+      );
+      if (candidate == null || !mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Передать права?'),
+          content: Text(
+            '${candidate['email']} станет старостой, а вы — администратором.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Передать'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final profile = await widget.api.request(
+        'POST',
+        '/account/transfer-ownership',
+        {'user_id': candidate['user_id']},
+      );
+      widget.profile.addAll(Map<String, dynamic>.from(profile as Map));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Права переданы.')));
+        Navigator.pop(context, false);
+      }
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Не удалось передать права. Обновите экран и проверьте результат.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> logout() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -64,7 +138,7 @@ class _AccountDetailsPageState extends State<AccountDetailsPage> {
       title: const Text('Удаление аккаунта пока недоступно'),
       content: Text(
         widget.profile['role'] == 'owner'
-            ? 'Перед удалением старосте потребуется передать права. Передача прав и удаление аккаунта ещё не реализованы.'
+            ? 'Перед удалением старосте потребуется передать права. Удаление аккаунта ещё не реализовано.'
             : 'Безопасное удаление аккаунта и личных данных ещё не реализовано.',
       ),
       actions: [
@@ -119,6 +193,11 @@ class _AccountDetailsPageState extends State<AccountDetailsPage> {
             ),
           ),
           const SizedBox(height: Metrics.space4),
+          if (widget.profile['role'] == 'owner')
+            OutlinedButton(
+              onPressed: busy ? null : transferOwnership,
+              child: const Text('Передать права старосты'),
+            ),
           OutlinedButton(
             onPressed: busy ? null : logout,
             child: const Text('Выйти из аккаунта'),

@@ -72,9 +72,9 @@ class _TelegramPageState extends State<TelegramPage> {
           style: Theme.of(context).textTheme.titleLarge,
         ),
         const SizedBox(height: Metrics.space4),
-        if (connected == false) ...[
+        if (connected != null) ...[
           const Text(
-            'Добавьте @usitybot в учебную супергруппу. Откройте нужную тему и отправьте в неё команду подключения.',
+            'Добавьте @usitybot в учебную супергруппу. Откройте нужную тему и отправьте в неё команду подключения. После передачи прав новый староста может подтвердить управление этой темой.',
           ),
           const SizedBox(height: Metrics.space4),
           FilledButton(
