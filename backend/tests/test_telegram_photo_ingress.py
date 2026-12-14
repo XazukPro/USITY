@@ -232,3 +232,19 @@ def test_two_photo_transcriptions_survive_into_draft(setup):
         assert photo.ocr_alternative == 'ДЗ 640–230'
         assert draft.source_context['messages'][0]['ocr_alternative'] == 'ДЗ 640–230'
         assert draft.status == 'pending'
+
+
+def test_gigachat_is_primary_photo_recognition(setup):
+    connect(setup)
+    enqueue(setup)
+    ocr = Mock(model='GigaChat-2-Pro', provider_name='gigachat')
+    ocr.recognize.return_value = 'Матан. ДЗ №640–230 Демидович'
+    result = process(setup, Download(), ocr)
+    with Session(setup['engine']) as db:
+        photo = db.get(TelegramPhoto, ('chat', 'topic', 100))
+        draft = db.get(Draft, result[0])
+        assert photo.ocr_model == 'gigachat:GigaChat-2-Pro'
+        assert photo.ocr_raw == 'Матан. ДЗ №640–230 Демидович'
+        assert photo.ocr_alternative is None
+        assert draft.source_context['messages'][0]['ocr_raw'] == photo.ocr_raw
+        assert draft.status == 'pending'

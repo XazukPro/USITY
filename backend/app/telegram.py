@@ -370,7 +370,10 @@ def _prepare_photos(engine, integration, chunk, downloader, ocr, photo_storage):
                 raise SourceNotConnected("Источник отключен")
             if current.ocr_raw is None:
                 current.ocr_raw = prepared.bundle.messages[0].ocr_raw
-                current.ocr_model = "yandex:" + getattr(ocr, "model", "unknown")
+                provider_name = getattr(ocr, "provider_name", "yandex")
+                if not isinstance(provider_name, str):
+                    provider_name = "yandex"
+                current.ocr_model = provider_name + ":" + getattr(ocr, "model", "unknown")
                 alternative = getattr(prepared.bundle.messages[0].ocr_raw, "alternative", None)
                 current.ocr_alternative = alternative if isinstance(alternative, str) else None
                 if current.ocr_alternative is not None:

@@ -87,3 +87,24 @@ def test_secondary_auth_error_does_not_block_primary():
     result = DualPhotoOcr(yandex, giga).recognize(b'jpeg', 'image/jpeg')
     assert result == 'ДЗ 640–750'
     assert result.alternative is None
+
+
+def test_auth_failure_is_a_retryable_ocr_error():
+    from app.agents.providers import ModelProviderError
+    provider = Mock(model='GigaChat-2-Pro', context=None, timeout=30)
+    provider._token.side_effect = ModelProviderError('unavailable')
+    with pytest.raises(OcrRemoteError) as error:
+        GigaChatVisionOcr(provider).recognize(b'jpeg', 'image/jpeg')
+    assert error.value.retryable
+
+
+def test_bot_selects_only_gigachat_without_yandex_credentials(monkeypatch):
+    from app.gigachat_vision import create_photo_ocr
+    monkeypatch.delenv('YANDEX_API_KEY', raising=False)
+    monkeypatch.delenv('YANDEX_FOLDER_ID', raising=False)
+    monkeypatch.setenv('GIGACHAT_CREDENTIALS', 'fake')
+    monkeypatch.setenv('GIGACHAT_VISION_MODEL', 'GigaChat-2-Pro')
+    ocr = create_photo_ocr()
+    assert isinstance(ocr, GigaChatVisionOcr)
+    assert ocr.provider_name == 'gigachat'
+    assert ocr.model == 'GigaChat-2-Pro'
