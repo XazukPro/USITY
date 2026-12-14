@@ -115,7 +115,7 @@ class _IntroGuideState extends State<IntroGuide> {
     return Scaffold(
       appBar: AppBar(
         leading: chosen == null
-            ? null
+            ? (Navigator.canPop(context) ? const BackButton() : null)
             : IconButton(
                 tooltip: 'Назад',
                 onPressed: saving

@@ -81,6 +81,11 @@ void main() {
       );
       await tester.tap(find.text('Знакомство с приложением'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(result, isNull);
+      await tester.tap(find.text('Знакомство с приложением'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Я староста'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Пропустить'));
