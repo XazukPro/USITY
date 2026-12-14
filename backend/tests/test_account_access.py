@@ -278,6 +278,48 @@ def test_delete_account_requires_owner_transfer_and_revokes_all_access(stand):
     assert c.get("/account", headers=owner).json()["role"] == "owner"
 
 
+def test_account_delete_cleans_private_files_and_preserves_group_materials(stand):
+    from app.material_library import BlobCleanup, Material
+
+    c, _, url = stand
+    owner, student = login(stand, "owner"), login(stand, "student")
+    group = c.post("/account/group", headers=owner, json=semester()).json()
+    assert c.post(
+        "/account/join",
+        headers=student,
+        json={"invite": group["invite_url"].split("/")[-1]},
+    ).is_success
+    uid = c.get("/account", headers=student).json()["user_id"]
+    key = "a" * 32
+
+    class Storage:
+        removed = []
+
+        def delete(self, value):
+            self.removed.append(value)
+
+    store = Storage()
+    c.app.state.material_storage = store
+    with Session(make_engine(url)) as db:
+        common = {
+            "group_id": group["group_id"],
+            "creator": uid,
+            "status": "published",
+            "title": "Учебник",
+            "category": "Другое",
+            "subjects": [],
+        }
+        db.add(Material(id="b" * 32, scope="personal", blob_key=key, **common))
+        db.add(Material(id="c" * 32, scope="group", **common))
+        db.commit()
+    assert c.delete("/account", headers=student).json() == {"deleted": True}
+    assert store.removed == [key]
+    with Session(make_engine(url)) as db:
+        assert db.get(Material, "b" * 32) is None
+        assert db.get(Material, "c" * 32).creator == "deleted"
+        assert db.get(BlobCleanup, key) is None
+
+
 def test_admin_can_move_lesson_without_replacing_id(stand):
     c, _, _ = stand
     owner, student = login(stand, "owner"), login(stand, "student")
@@ -301,6 +343,42 @@ def test_admin_can_move_lesson_without_replacing_id(stand):
     changed = c.put(url, headers=owner, json=body)
     assert changed.status_code == 200 and changed.json()["id"] == lesson["id"]
     assert c.put(url, headers=owner, json=body).status_code == 409
+
+
+def test_batch_lesson_changes_are_atomic_and_admin_only(stand):
+    c, _, _ = stand
+    owner, student = login(stand, "owner"), login(stand, "student")
+    group = c.post("/account/group", headers=owner, json=semester()).json()
+    assert c.post(
+        "/account/join",
+        headers=student,
+        json={"invite": group["invite_url"].split("/")[-1]},
+    ).is_success
+    path = f"/groups/{group['group_id']}"
+    original = c.get(path + "/lessons", headers=owner).json()[:2]
+    items = []
+    for row in original:
+        start = datetime.fromisoformat(row["starts_at"].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(row["ends_at"].replace("Z", "+00:00"))
+        items.append(
+            {
+                "id": row["id"],
+                "expected_starts_at": row["starts_at"],
+                "expected_ends_at": row["ends_at"],
+                "starts_at": (start + timedelta(hours=1)).isoformat(),
+                "ends_at": (end + timedelta(hours=1)).isoformat(),
+                "teacher": "Пример",
+                "location": "404",
+            }
+        )
+    url = path + "/schedule/batch"
+    assert c.put(url, headers=student, json={"lessons": items}).status_code == 403
+    bad = [dict(item) for item in items]
+    bad[1]["expected_starts_at"] = "2020-01-01T00:00:00Z"
+    assert c.put(url, headers=owner, json={"lessons": bad}).status_code == 409
+    assert c.get(path + "/lessons", headers=owner).json()[:2] == original
+    assert c.put(url, headers=owner, json={"lessons": items}).json() == {"updated": 2}
+    assert c.put(url, headers=owner, json={"lessons": items}).status_code == 409
 
 
 def test_atomic_group_join_and_subgroup_isolation(stand):

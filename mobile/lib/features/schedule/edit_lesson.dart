@@ -17,6 +17,8 @@ class _EditLessonState extends State<EditLesson> {
   late final location = TextEditingController(text: widget.lesson.location);
   DateTime? start, end;
   String? originalStart, originalEnd, error;
+  List<Map<String, dynamic>> alternatives = [];
+  final Set<String> selected = {};
   bool busy = true;
 
   @override
@@ -40,6 +42,17 @@ class _EditLessonState extends State<EditLesson> {
       location.text = row['location'] as String? ?? '';
       start = DateTime.parse(originalStart!).toLocal();
       end = DateTime.parse(originalEnd!).toLocal();
+      alternatives = rows.cast<Map<String, dynamic>>().where((candidate) {
+        final at = DateTime.parse(candidate['starts_at'] as String).toLocal();
+        return candidate['id'] != row['id'] &&
+            candidate['subject'] == row['subject'] &&
+            candidate['kind'] == row['kind'] &&
+            candidate['subgroup'] == row['subgroup'] &&
+            at.isAfter(start!) &&
+            at.weekday == start!.weekday &&
+            at.hour == start!.hour &&
+            at.minute == start!.minute;
+      }).toList();
     } catch (_) {
       error = 'Не удалось загрузить пару. Обновите расписание.';
     }
@@ -95,18 +108,54 @@ class _EditLessonState extends State<EditLesson> {
       error = null;
     });
     try {
-      await widget.config.api.request(
-        'PUT',
-        '/groups/${widget.config.groupId}/lessons/${widget.lesson.id}',
-        {
-          'expected_starts_at': originalStart,
-          'expected_ends_at': originalEnd,
-          'starts_at': start!.toUtc().toIso8601String(),
-          'ends_at': end!.toUtc().toIso8601String(),
-          'teacher': teacher.text,
-          'location': location.text,
-        },
-      );
+      final primary = {
+        'expected_starts_at': originalStart,
+        'expected_ends_at': originalEnd,
+        'starts_at': start!.toUtc().toIso8601String(),
+        'ends_at': end!.toUtc().toIso8601String(),
+        'teacher': teacher.text,
+        'location': location.text,
+      };
+      if (selected.isNotEmpty) {
+        final shift = start!.difference(
+          DateTime.parse(originalStart!).toLocal(),
+        );
+        final duration = end!.difference(start!);
+        await widget.config.api.request(
+          'PUT',
+          '/groups/${widget.config.groupId}/schedule/batch',
+          {
+            'lessons': [
+              {'id': widget.lesson.id, ...primary},
+              for (final item in alternatives.where(
+                (item) => selected.contains(item['id']),
+              ))
+                {
+                  'id': item['id'],
+                  'expected_starts_at': item['starts_at'],
+                  'expected_ends_at': item['ends_at'],
+                  'starts_at': DateTime.parse(item['starts_at'] as String)
+                      .add(shift)
+                      .toUtc()
+                      .toIso8601String(),
+                  'ends_at': DateTime.parse(item['starts_at'] as String)
+                      .add(shift)
+                      .add(duration)
+                      .toUtc()
+                      .toIso8601String(),
+                  'teacher': teacher.text,
+                  'location': location.text,
+                },
+            ],
+          },
+        );
+      } else {
+        await widget.config.api.request(
+          'PUT',
+          '/groups/${widget.config.groupId}/lessons/${widget.lesson.id}',
+          primary,
+        );
+      }
       widget.config.onCreated();
       if (mounted) Navigator.pop(context, true);
     } on ApiException catch (e) {
@@ -138,7 +187,7 @@ class _EditLessonState extends State<EditLesson> {
           ),
           const SizedBox(height: 12),
           const Text(
-            'Изменяется только выбранное занятие. ДЗ останется прикреплённым к нему.',
+            'ДЗ останется прикреплённым к занятиям. Для повторяющихся пар выберите даты ниже.',
           ),
           if (start != null) ...[
             ListTile(
@@ -157,6 +206,28 @@ class _EditLessonState extends State<EditLesson> {
               controller: teacher,
               decoration: const InputDecoration(labelText: 'Преподаватель'),
             ),
+            if (alternatives.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              const Text('Применить также к выбранным занятиям'),
+              for (final item in alternatives)
+                CheckboxListTile(
+                  value: selected.contains(item['id']),
+                  title: Text(
+                    MaterialLocalizations.of(context).formatMediumDate(
+                      DateTime.parse(item['starts_at'] as String).toLocal(),
+                    ),
+                  ),
+                  onChanged: busy
+                      ? null
+                      : (checked) => setState(() {
+                          if (checked == true) {
+                            selected.add(item['id'] as String);
+                          } else {
+                            selected.remove(item['id']);
+                          }
+                        }),
+                ),
+            ],
             TextField(
               controller: location,
               decoration: const InputDecoration(

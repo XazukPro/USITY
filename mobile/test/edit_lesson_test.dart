@@ -17,7 +17,7 @@ void main() {
       token: 'test',
       client: MockClient((r) async {
         requests.add(r);
-        if (r.method == 'GET')
+        if (r.method == 'GET') {
           return http.Response(
             jsonEncode([
               {
@@ -30,6 +30,7 @@ void main() {
             ]),
             200,
           );
+        }
         return http.Response('{}', 200);
       }),
     );

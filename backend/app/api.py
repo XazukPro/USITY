@@ -1,4 +1,6 @@
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 from typing import Annotated
 from uuid import uuid4
 
@@ -41,11 +43,14 @@ from app.schemas import (
     CompletionInput,
     DecisionInput,
     JournalHomeworkDecision,
+    LessonBatchUpdate,
     LessonInput,
     LessonUpdate,
     ManualAssignmentInput,
 )
 from app.telegram import ConnectionDenied, connection_status, issue_connect_code
+
+log = logging.getLogger(__name__)
 
 
 def lesson_json(lesson):
@@ -87,8 +92,31 @@ def create_app(database_url, *, login_mail=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        yield
-        engine.dispose()
+        def cleanup():
+            with Session(engine) as db:
+                try:
+                    if db.scalar(
+                        select(BlobCleanup.blob_key)
+                        .where(BlobCleanup.due <= utc_now())
+                        .limit(1)
+                    ):
+                        _drain(db, _storage(app, db))
+                except Exception:
+                    log.warning("Material cleanup unavailable", exc_info=True)
+
+        async def cleanup_loop():
+            while True:
+                await asyncio.sleep(60)
+                await asyncio.to_thread(cleanup)
+
+        worker = asyncio.create_task(cleanup_loop())
+        try:
+            yield
+        finally:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
+            engine.dispose()
 
     app = FastAPI(title="USITY API", version="0.1.0", lifespan=lifespan)
 
@@ -216,6 +244,47 @@ def create_app(database_url, *, login_mail=None):
         )
         db.commit()
         return lesson_json(row)
+
+    @app.put("/groups/{group_id}/schedule/batch")
+    def update_lessons(group_id: str, body: LessonBatchUpdate, db: DB, member: Member):
+        require_group(member, group_id, admin=True)
+        items = {item.id: item for item in body.lessons}
+        rows = db.scalars(
+            select(Lesson)
+            .where(Lesson.group_id == group_id, Lesson.id.in_(items))
+            .order_by(Lesson.id)
+            .with_for_update()
+        ).all()
+        if len(rows) != len(items):
+            raise HTTPException(404, "Некоторые пары не найдены")
+        for row in rows:
+            item = items[row.id]
+            if (
+                row.starts_at != item.expected_starts_at
+                or row.ends_at != item.expected_ends_at
+            ):
+                raise HTTPException(409, "Расписание изменилось, обновите экран")
+        for row in rows:
+            item = items[row.id]
+            if row.starts_at != item.starts_at or row.ends_at != item.ends_at:
+                db.execute(
+                    update(Assignment)
+                    .where(Assignment.lesson_id == row.id)
+                    .values(version=Assignment.version + 1)
+                )
+            row.starts_at, row.ends_at = item.starts_at, item.ends_at
+            row.teacher, row.location = item.teacher.strip(), item.location.strip()
+        db.add(
+            ActionEvent(
+                group_id=group_id,
+                event_key="lesson-batch:" + str(uuid4()),
+                action="lessons_updated",
+                details={"lesson_ids": sorted(items)},
+                actor=member.user_id,
+            )
+        )
+        db.commit()
+        return {"updated": len(rows)}
 
     @app.get("/groups/{group_id}/action-journal")
     def action_journal(group_id: str, db: DB, member: Member):

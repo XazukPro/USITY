@@ -50,6 +50,20 @@ class LessonUpdate(InputModel):
         return self
 
 
+class LessonBatchItem(LessonUpdate):
+    id: Identifier
+
+
+class LessonBatchUpdate(InputModel):
+    lessons: list[LessonBatchItem] = Field(min_length=1, max_length=300)
+
+    @model_validator(mode="after")
+    def unique_lessons(self):
+        if len({item.id for item in self.lessons}) != len(self.lessons):
+            raise ValueError("Занятия не должны повторяться")
+        return self
+
+
 class DecisionInput(InputModel):
     action: Literal["approve", "reject"]
     expected_version: int = Field(ge=1, strict=True)
