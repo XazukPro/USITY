@@ -2,12 +2,13 @@
 
 import json
 import logging
+import os
 import re
 import uuid
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from app.agents.providers import ModelProviderError
+from app.agents.providers import GigaChatProvider, ModelProviderError, ProviderHttpError
 from app.photo_ocr import MAX_OCR_CHARS, MAX_PHOTO_BYTES, PhotoOcrError
 from app.yandex_ocr import OcrRemoteError
 
@@ -22,14 +23,22 @@ PROMPT = (
 
 
 class GigaChatVisionOcr:
+    provider_name = "gigachat"
+
     def __init__(self, provider, *, opener=urlopen):
         self.provider = provider
         self._opener = opener
         self.model = provider.model
 
     def _post(self, url, data, content_type):
+        try:
+            token = self.provider._token()
+        except ProviderHttpError as exc:
+            raise OcrRemoteError(exc.status in (408, 429) or 500 <= exc.status <= 599) from None
+        except ModelProviderError:
+            raise OcrRemoteError(True) from None
         request = Request(url, data=data, method='POST', headers={
-            'Authorization': 'Bearer ' + self.provider._token(),
+            'Authorization': 'Bearer ' + token,
             'Content-Type': content_type,
             'Accept': 'application/json',
         })
@@ -102,3 +111,13 @@ class DualPhotoOcr:
             LOG.warning('GigaChat photo transcription unavailable')
             alternative = None
         return ComparedText(primary, alternative)
+
+
+def create_photo_ocr():
+    provider = GigaChatProvider(
+        os.environ["GIGACHAT_CREDENTIALS"],
+        model=os.getenv("GIGACHAT_VISION_MODEL", "GigaChat-2-Pro"),
+        ca_bundle_file=os.getenv("GIGACHAT_CA_BUNDLE_FILE"),
+        timeout=60,
+    )
+    return GigaChatVisionOcr(provider)
