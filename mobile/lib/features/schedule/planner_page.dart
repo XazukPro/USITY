@@ -66,6 +66,7 @@ class _PlannerPageState extends State<PlannerPage> {
     widget.initialDay ?? widget.today,
   );
   bool week = false;
+  double horizontalDistance = 0;
   final anchors = List.generate(7, (_) => GlobalKey());
   late final Timer timer;
   @override
@@ -96,6 +97,20 @@ class _PlannerPageState extends State<PlannerPage> {
   void select(DateTime day) {
     setState(() => selected = DateUtils.dateOnly(day));
     if (week) focusDay();
+  }
+
+  void swipe(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    if (horizontalDistance.abs() < 48 && velocity.abs() < 350) return;
+    final direction = horizontalDistance.abs() >= 48
+        ? horizontalDistance.sign
+        : velocity.sign;
+    final offset = (week ? 7 : 1) * (direction < 0 ? 1 : -1);
+    final next = DateTime(selected.year, selected.month, selected.day + offset);
+    if (next.isBefore(DateTime(2000)) || next.isAfter(DateTime(2100, 12, 31))) {
+      return;
+    }
+    select(next);
   }
 
   void lesson(LessonOccurrence l) => Navigator.push(
@@ -193,56 +208,64 @@ class _PlannerPageState extends State<PlannerPage> {
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Metrics.space5,
-                Metrics.space3,
-                Metrics.space5,
-                Metrics.space3,
-              ),
-              child: LayoutBuilder(
-                builder: (c, b) =>
-                    b.maxWidth < 330 ||
-                        MediaQuery.textScalerOf(c).scale(16) > 20
-                    ? Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        children: [heading, mode],
-                      )
-                    : Row(
-                        children: [
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: heading,
+        child: GestureDetector(
+          key: const ValueKey('schedule-swipe-area'),
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) => horizontalDistance = 0,
+          onHorizontalDragUpdate: (details) =>
+              horizontalDistance += details.primaryDelta ?? 0,
+          onHorizontalDragEnd: swipe,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Metrics.space5,
+                  Metrics.space3,
+                  Metrics.space5,
+                  Metrics.space3,
+                ),
+                child: LayoutBuilder(
+                  builder: (c, b) =>
+                      b.maxWidth < 330 ||
+                          MediaQuery.textScalerOf(c).scale(16) > 20
+                      ? Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          children: [heading, mode],
+                        )
+                      : Row(
+                          children: [
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: heading,
+                              ),
                             ),
-                          ),
-                          mode,
-                        ],
-                      ),
+                            mode,
+                          ],
+                        ),
+                ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Metrics.space5),
-              child: DayStrip(selected: selected, onSelect: select),
-            ),
-            const SizedBox(height: Metrics.space3),
-            Expanded(
-              child: ListenableBuilder(
-                listenable: widget.plan,
-                builder: (_, _) => week
-                    ? _week(p)
-                    : DayAxis(
-                        day: selected,
-                        now: DateTime.now(),
-                        plan: widget.plan,
-                        openLesson: lesson,
-                        editTask: edit,
-                      ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Metrics.space5),
+                child: DayStrip(selected: selected, onSelect: select),
               ),
-            ),
-          ],
+              const SizedBox(height: Metrics.space3),
+              Expanded(
+                child: ListenableBuilder(
+                  listenable: widget.plan,
+                  builder: (_, _) => week
+                      ? _week(p)
+                      : DayAxis(
+                          day: selected,
+                          now: DateTime.now(),
+                          plan: widget.plan,
+                          openLesson: lesson,
+                          editTask: edit,
+                        ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
       floatingActionButton: FloatingActionButton(
