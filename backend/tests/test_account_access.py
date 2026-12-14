@@ -235,6 +235,23 @@ def test_subject_aliases_are_persisted_and_only_owner_can_edit(stand):
     )
 
 
+def test_ownership_transfer_requires_member_and_revokes_old_owner(stand):
+    c, _, _ = stand
+    owner, student, outsider = [login(stand, n) for n in ("owner", "student", "outside")]
+    group = c.post("/account/group", headers=owner, json=semester()).json()
+    invite = group["invite_url"].split("/")[-1]
+    assert c.post("/account/join", headers=student, json={"invite": invite}).is_success
+    student_id = c.get("/account", headers=student).json()["user_id"]
+    outsider_id = c.get("/account", headers=outsider).json()["user_id"]
+    path = "/account/transfer-ownership"
+    assert c.post(path, headers=student, json={"user_id": outsider_id}).status_code == 403
+    assert c.post(path, headers=owner, json={"user_id": outsider_id}).status_code == 422
+    assert c.post(path, headers=owner, json={"user_id": student_id}).is_success
+    assert c.get("/account", headers=owner).json()["role"] == "admin"
+    assert c.get("/account", headers=student).json()["role"] == "owner"
+    assert c.post(path, headers=owner, json={"user_id": student_id}).status_code == 403
+
+
 def test_atomic_group_join_and_subgroup_isolation(stand):
     c, _, _ = stand
     owner, student, outsider = [login(stand, n) for n in ["owner", "student", "other"]]

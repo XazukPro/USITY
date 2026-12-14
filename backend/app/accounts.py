@@ -17,6 +17,8 @@ from app.models import (
     Membership,
     StudyGroup,
     SubjectChoice,
+    TelegramConnectCode,
+    TelegramIntegration,
     utc_now,
 )
 from app.personal_tasks import install_personal_tasks
@@ -47,6 +49,10 @@ class Join(InputModel):
 
 class Choices(InputModel):
     choices: dict[str, int] = Field(max_length=80)
+
+
+class OwnershipTransfer(InputModel):
+    user_id: str = Field(min_length=1, max_length=100)
 
 
 class SubjectAliases(InputModel):
@@ -154,6 +160,40 @@ def install_accounts(app, DB, mail):
         db.delete(session)
         db.commit()
         return {"ok": True}
+
+    @app.get("/account/ownership-candidates")
+    def ownership_candidates(db: DB, session: Identity):
+        member = db.get(Membership, session.user_id)
+        if member is None or member.role != "owner":
+            raise HTTPException(403, "Только староста может передать права")
+        rows = db.execute(
+            select(Account.id, Account.email, Membership.role)
+            .join(Membership, Membership.user_id == Account.id)
+            .where(Membership.group_id == member.group_id, Account.id != session.user_id)
+            .order_by(Account.email)
+        )
+        return [{"user_id": uid, "email": email, "role": role} for uid, email, role in rows]
+
+    @app.post("/account/transfer-ownership")
+    def transfer_ownership(body: OwnershipTransfer, db: DB, session: Identity):
+        member = db.get(Membership, session.user_id)
+        if member is None:
+            raise HTTPException(403, "Только староста может передать права")
+        db.scalar(select(StudyGroup).where(StudyGroup.id == member.group_id).with_for_update())
+        db.refresh(member)
+        if member.role != "owner":
+            raise HTTPException(403, "Только староста может передать права")
+        target = db.get(Membership, body.user_id)
+        if target is None or target.group_id != member.group_id or target.user_id == member.user_id:
+            raise HTTPException(422, "Выберите другого участника группы")
+        member.role = "admin"
+        target.role = "owner"
+        db.execute(delete(TelegramConnectCode).where(TelegramConnectCode.group_id == member.group_id))
+        integration = db.get(TelegramIntegration, member.group_id)
+        if integration:
+            integration.owner_telegram_id = None
+        db.commit()
+        return profile(db, session.user_id)
 
     @app.post("/account/group", status_code=201)
     def create(body: SemesterInput, db: DB, session: Identity):
