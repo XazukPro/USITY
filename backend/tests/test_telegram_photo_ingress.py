@@ -214,3 +214,21 @@ def test_repeated_temporary_ocr_failures_escalate_to_admin(setup):
         draft = db.get(Draft, result[0])
         assert photo.failed and photo.attempts == 3
         assert "photo_ocr" in draft.proposal_set["summary"]["missing_fields"]
+
+
+def test_two_photo_transcriptions_survive_into_draft(setup):
+    from app.gigachat_vision import DualPhotoOcr
+    connect(setup)
+    enqueue(setup)
+    primary = Mock(model='page')
+    primary.recognize.return_value = 'ДЗ 640–750'
+    secondary = Mock(model='GigaChat-2-Pro')
+    secondary.recognize.return_value = 'ДЗ 640–230'
+    result = process(setup, Download(), DualPhotoOcr(primary, secondary))
+    with Session(setup['engine']) as db:
+        photo = db.get(TelegramPhoto, ('chat', 'topic', 100))
+        draft = db.get(Draft, result[0])
+        assert photo.ocr_raw == 'ДЗ 640–750'
+        assert photo.ocr_alternative == 'ДЗ 640–230'
+        assert draft.source_context['messages'][0]['ocr_alternative'] == 'ДЗ 640–230'
+        assert draft.status == 'pending'

@@ -184,6 +184,8 @@ void main() {
                 'id': 42,
                 'text': '',
                 'ocr_raw': 'Решить номер 5',
+                'ocr_alternative': 'Решить номер 8',
+                'ocr_alternative_model': 'gigachat:GigaChat-2-Pro',
                 'attachments': [
                   {'id': '42', 'kind': 'photo'},
                 ],
@@ -195,6 +197,9 @@ void main() {
     );
     expect(find.text('Текст с фотографии'), findsOneWidget);
     expect(find.text('Решить номер 5'), findsOneWidget);
+    expect(find.text('Решить номер 8'), findsOneWidget);
+    expect(find.textContaining('Результаты отличаются'), findsOneWidget);
+    expect(find.text('Различаются: 5, 8'), findsOneWidget);
     expect(find.text('Показать фото'), findsOneWidget);
     api.close();
   });

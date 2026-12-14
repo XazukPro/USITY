@@ -160,6 +160,16 @@ async def run():
         if api_key
         else None
     )
+    if ocr and os.getenv("USITY_GIGACHAT_VISION", "false").lower() == "true":
+        from app.gigachat_vision import DualPhotoOcr, GigaChatVisionOcr
+
+        vision_provider = GigaChatProvider(
+            os.environ["GIGACHAT_CREDENTIALS"],
+            model=os.getenv("GIGACHAT_VISION_MODEL", "GigaChat-2-Pro"),
+            ca_bundle_file=os.getenv("GIGACHAT_CA_BUNDLE_FILE"),
+            timeout=60,
+        )
+        ocr = DualPhotoOcr(ocr, GigaChatVisionOcr(vision_provider))
     downloader = (
         TelegramPhotoDownload(os.environ["USITY_TELEGRAM_BOT_TOKEN"]) if ocr else None
     )

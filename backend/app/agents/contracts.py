@@ -25,6 +25,8 @@ class SourceMessage:
     ocr_raw: str | None = None
     ocr_corrected: str | None = None
     attachments: tuple[Attachment, ...] = ()
+    ocr_alternative: str | None = None
+    ocr_alternative_model: str | None = None
 
 
 @dataclass(frozen=True)

@@ -100,6 +100,8 @@ class TelegramPhoto(Base):
     blob_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
     ocr_raw: Mapped[str | None] = mapped_column(Text, nullable=True)
     ocr_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    ocr_alternative: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ocr_alternative_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     retry_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     failed: Mapped[bool] = mapped_column(Boolean, default=False)

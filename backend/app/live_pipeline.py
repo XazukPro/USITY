@@ -312,6 +312,8 @@ def process_bundle(engine, integration, event_id, chunk, provider):
             sent_at=m["sent_at"],
             ocr_raw=m.get("ocr_raw"),
             ocr_corrected=m.get("ocr_corrected"),
+            ocr_alternative=m.get("ocr_alternative"),
+            ocr_alternative_model=m.get("ocr_alternative_model"),
             attachments=tuple(Attachment(**a) for a in m.get("attachments", []))
             or _links(m["id"], m["text"]),
         )
@@ -325,6 +327,10 @@ def process_bundle(engine, integration, event_id, chunk, provider):
             row.topic_id,
             row.text,
             row.sent_at.isoformat(),
+            ocr_alternative=photos[row.message_id].ocr_alternative
+            if row.message_id in photos else None,
+            ocr_alternative_model=photos[row.message_id].ocr_alternative_model
+            if row.message_id in photos else None,
             ocr_raw=photos[row.message_id].ocr_raw
             if row.message_id in photos
             else None,
