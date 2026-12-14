@@ -172,23 +172,53 @@ def install_accounts(app, DB, mail):
 
         uid = session.user_id
         account = db.scalar(select(Account).where(Account.id == uid).with_for_update())
+        if account is None:
+            raise HTTPException(401, "Войдите снова")
         member = db.get(Membership, uid)
         if member is not None:
-            db.scalar(select(StudyGroup).where(StudyGroup.id == member.group_id).with_for_update())
+            db.scalar(
+                select(StudyGroup)
+                .where(StudyGroup.id == member.group_id)
+                .with_for_update()
+            )
             db.refresh(member)
             if member.role == "owner":
                 raise HTTPException(409, "Перед удалением передайте права старосты")
-        rows = db.scalars(select(Material).where(Material.creator == uid, Material.scope == "personal").with_for_update()).all()
+        rows = db.scalars(
+            select(Material)
+            .where(Material.creator == uid, Material.scope == "personal")
+            .with_for_update()
+        ).all()
+        blob_keys = []
         for row in rows:
             if row.blob_key and db.get(BlobCleanup, row.blob_key) is None:
                 db.add(BlobCleanup(blob_key=row.blob_key, due=utc_now()))
+            if row.blob_key:
+                blob_keys.append(row.blob_key)
             db.delete(row)
-        db.execute(update(Material).where(Material.creator == uid).values(creator="deleted"))
-        db.execute(update(Material).where(Material.reviewed_by == uid).values(reviewed_by=None))
+        db.execute(
+            update(Material).where(Material.creator == uid).values(creator="deleted")
+        )
+        db.execute(
+            update(Material).where(Material.reviewed_by == uid).values(reviewed_by=None)
+        )
         db.execute(update(Draft).where(Draft.decided_by == uid).values(decided_by=None))
-        db.execute(update(ActionEvent).where(ActionEvent.actor == uid).values(actor="deleted"))
-        db.execute(update(ActionEvent).where(ActionEvent.checked_by == uid).values(checked_by=None))
-        for model in (Completion, SubjectChoice, SessionToken, PersonalTask, TaskReceipt, AccountSession):
+        db.execute(
+            update(ActionEvent).where(ActionEvent.actor == uid).values(actor="deleted")
+        )
+        db.execute(
+            update(ActionEvent)
+            .where(ActionEvent.checked_by == uid)
+            .values(checked_by=None)
+        )
+        for model in (
+            Completion,
+            SubjectChoice,
+            SessionToken,
+            PersonalTask,
+            TaskReceipt,
+            AccountSession,
+        ):
             db.execute(delete(model).where(model.user_id == uid))
         if member is not None:
             db.delete(member)
@@ -196,7 +226,10 @@ def install_accounts(app, DB, mail):
         db.delete(account)
         db.commit()
         try:
-            _drain(db, _storage(app, db))
+            if blob_keys:
+                store = _storage(app, db)
+                for key in blob_keys:
+                    _drain(db, store, key)
         except Exception:
             pass  # The durable cleanup queue will retry when storage is available.
         return {"deleted": True}
@@ -209,26 +242,40 @@ def install_accounts(app, DB, mail):
         rows = db.execute(
             select(Account.id, Account.email, Membership.role)
             .join(Membership, Membership.user_id == Account.id)
-            .where(Membership.group_id == member.group_id, Account.id != session.user_id)
+            .where(
+                Membership.group_id == member.group_id, Account.id != session.user_id
+            )
             .order_by(Account.email)
         )
-        return [{"user_id": uid, "email": email, "role": role} for uid, email, role in rows]
+        return [
+            {"user_id": uid, "email": email, "role": role} for uid, email, role in rows
+        ]
 
     @app.post("/account/transfer-ownership")
     def transfer_ownership(body: OwnershipTransfer, db: DB, session: Identity):
         member = db.get(Membership, session.user_id)
         if member is None:
             raise HTTPException(403, "Только староста может передать права")
-        db.scalar(select(StudyGroup).where(StudyGroup.id == member.group_id).with_for_update())
+        db.scalar(
+            select(StudyGroup).where(StudyGroup.id == member.group_id).with_for_update()
+        )
         db.refresh(member)
         if member.role != "owner":
             raise HTTPException(403, "Только староста может передать права")
         target = db.get(Membership, body.user_id)
-        if target is None or target.group_id != member.group_id or target.user_id == member.user_id:
+        if (
+            target is None
+            or target.group_id != member.group_id
+            or target.user_id == member.user_id
+        ):
             raise HTTPException(422, "Выберите другого участника группы")
         member.role = "admin"
         target.role = "owner"
-        db.execute(delete(TelegramConnectCode).where(TelegramConnectCode.group_id == member.group_id))
+        db.execute(
+            delete(TelegramConnectCode).where(
+                TelegramConnectCode.group_id == member.group_id
+            )
+        )
         integration = db.get(TelegramIntegration, member.group_id)
         if integration:
             integration.owner_telegram_id = None

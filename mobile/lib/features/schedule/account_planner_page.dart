@@ -406,7 +406,7 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                       _ => 'Студент',
                     },
                     onAccount: () async {
-                      final loggedOut = await Navigator.push<bool>(
+                      final loggedOut = await Navigator.push<Object?>(
                         context,
                         MaterialPageRoute(
                           builder: (_) => AccountDetailsPage(
@@ -415,9 +415,12 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                           ),
                         ),
                       );
-                      if (loggedOut == true && context.mounted) {
+                      if ((loggedOut == true || loggedOut == 'deleted') &&
+                          context.mounted) {
                         if (widget.onSessionEnd != null) {
-                          widget.onSessionEnd!('logout');
+                          widget.onSessionEnd!(
+                            loggedOut == 'deleted' ? 'deleted' : 'logout',
+                          );
                         } else {
                           Navigator.pop(context, 'logout');
                         }

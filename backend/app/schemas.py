@@ -35,6 +35,21 @@ class LessonInput(InputModel):
         return self
 
 
+class LessonUpdate(InputModel):
+    expected_starts_at: AwareDatetime
+    expected_ends_at: AwareDatetime
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
+    teacher: str = Field(default="", max_length=200)
+    location: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def valid_times(self):
+        if self.ends_at <= self.starts_at:
+            raise ValueError("Окончание должно быть после начала")
+        return self
+
+
 class DecisionInput(InputModel):
     action: Literal["approve", "reject"]
     expected_version: int = Field(ge=1, strict=True)

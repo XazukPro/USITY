@@ -175,7 +175,7 @@ class _AccountDetailsPageState extends State<AccountDetailsPage> {
     setState(() => busy = true);
     try {
       await widget.api.request('DELETE', '/account');
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, 'deleted');
     } on Exception {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

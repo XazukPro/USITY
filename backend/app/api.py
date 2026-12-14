@@ -42,6 +42,7 @@ from app.schemas import (
     DecisionInput,
     JournalHomeworkDecision,
     LessonInput,
+    LessonUpdate,
     ManualAssignmentInput,
 )
 from app.telegram import ConnectionDenied, connection_status, issue_connect_code
@@ -177,6 +178,44 @@ def create_app(database_url, *, login_mail=None):
         db.add(lesson)
         db.commit()
         return lesson_json(lesson)
+
+    @app.put("/groups/{group_id}/lessons/{lesson_id}")
+    def update_lesson(
+        group_id: str, lesson_id: str, body: LessonUpdate, db: DB, member: Member
+    ):
+        require_group(member, group_id, admin=True)
+        row = db.scalar(
+            select(Lesson)
+            .where(Lesson.id == lesson_id, Lesson.group_id == group_id)
+            .with_for_update()
+        )
+        if row is None:
+            raise HTTPException(404, "Пара не найдена")
+        if (
+            row.starts_at != body.expected_starts_at
+            or row.ends_at != body.expected_ends_at
+        ):
+            raise HTTPException(409, "Пара изменилась, обновите расписание")
+        changed_time = row.starts_at != body.starts_at or row.ends_at != body.ends_at
+        row.starts_at, row.ends_at = body.starts_at, body.ends_at
+        row.teacher, row.location = body.teacher.strip(), body.location.strip()
+        if changed_time:
+            db.execute(
+                update(Assignment)
+                .where(Assignment.lesson_id == row.id)
+                .values(version=Assignment.version + 1)
+            )
+        db.add(
+            ActionEvent(
+                group_id=group_id,
+                event_key="lesson-update:" + str(uuid4()),
+                action="lesson_updated",
+                details={"lesson_id": row.id},
+                actor=member.user_id,
+            )
+        )
+        db.commit()
+        return lesson_json(row)
 
     @app.get("/groups/{group_id}/action-journal")
     def action_journal(group_id: str, db: DB, member: Member):

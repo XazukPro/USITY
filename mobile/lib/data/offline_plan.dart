@@ -26,6 +26,14 @@ class OfflinePlan extends DemoPlan {
   bool _closed = false;
   Future<void> _writes = Future.value();
 
+  static Future<void> purge(Uri base, String user) async {
+    final account = const Uuid().v5(
+      Namespace.url.value,
+      jsonEncode([base.toString(), user]),
+    );
+    await deleteDatabase('${await getDatabasesPath()}/usity-$account.db');
+  }
+
   static String scopeFor(Map<String, dynamic> profile) {
     final choices = Map<String, dynamic>.from(profile['choices'] as Map? ?? {});
     final keys = choices.keys.toList()..sort();

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../data/usity_api.dart';
+import '../../data/offline_plan.dart';
 import '../../domain/group_setup.dart';
 import '../../theme/tokens.dart';
 import '../onboarding/owner_wizard.dart';
@@ -165,8 +166,13 @@ class _AccountState extends State<AccountPage> {
   void sessionEnded(String result) {
     unawaited(
       run(() async {
-        if (result == 'logout') {
+        if (result == 'logout' || result == 'deleted') {
+          final user = profile?['user_id'] as String?;
+          final base = api.base;
           await clear();
+          if (result == 'deleted' && user != null) {
+            await OfflinePlan.purge(base, user);
+          }
         } else {
           profile = null;
           plannerApi = null;

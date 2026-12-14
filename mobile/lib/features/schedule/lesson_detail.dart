@@ -8,6 +8,7 @@ import '../../design/lesson_appearance.dart';
 import '../../data/usity_api.dart';
 export '../../design/lesson_appearance.dart';
 import '../materials/material_tile.dart';
+import 'edit_lesson.dart';
 
 class LessonDetail extends StatelessWidget {
   const LessonDetail({
@@ -27,6 +28,20 @@ class LessonDetail extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         leading: BackButton(onPressed: () => Navigator.pop(context)),
+        actions: [
+          if (manualHomework != null)
+            IconButton(
+              tooltip: 'Изменить пару',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<bool>(
+                  builder: (_) =>
+                      EditLesson(lesson: lesson, config: manualHomework!),
+                ),
+              ),
+            ),
+        ],
       ),
       body: ListenableBuilder(
         listenable: plan,

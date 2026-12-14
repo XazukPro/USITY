@@ -81,10 +81,15 @@ def connect_topic(engine, code: str, chat_id: str, topic_id: str, user_id: str):
             )
             if pending is None or pending.expires_at <= utc_now():
                 raise ConnectionDenied("Код недействителен или истёк")
-            existing = db.get(TelegramIntegration, pending.group_id, with_for_update=True)
+            existing = db.get(
+                TelegramIntegration, pending.group_id, with_for_update=True
+            )
             if existing is not None:
-                if (existing.chat_id != chat_id or existing.topic_id != topic_id
-                        or existing.owner_telegram_id is not None):
+                if (
+                    existing.chat_id != chat_id
+                    or existing.topic_id != topic_id
+                    or existing.owner_telegram_id is not None
+                ):
                     raise ConnectionDenied("Для группы уже подключена тема")
                 existing.owner_telegram_id = user_id
                 group_id = pending.group_id
