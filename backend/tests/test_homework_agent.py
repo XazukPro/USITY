@@ -144,10 +144,36 @@ class HomeworkAgentTests(unittest.TestCase):
         self.assertEqual(run.agent_id, "homework_detection")
         self.assertEqual(run.status, "proposed")
         self.assertEqual(run.model_version, "fake-homework-v1")
-        self.assertEqual(run.prompt_version, "homework-v3")
+        self.assertEqual(run.prompt_version, "homework-v4")
         self.assertEqual(run.proposals[0].source_ids, (101, 102))
         self.assertEqual(run.proposals[0].fields["text"], "Решить номера 4 и 5")
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_new_numbers_from_model_are_marked_uncertain():
+    bundle = EventBundle(
+        group_id='g', topic_id='t',
+        messages=(Message(id=1, text='МатАн: ДЗ №650–750 из Демидовича',
+                          sent_at='2026-12-14T10:00:00+03:00'),),
+    )
+    provider = FixedProvider({'kind': 'new_homework', 'text': '№650–850, Демидович.',
+                              'source_ids': [1], 'uncertain': False})
+    result = detect_homework(bundle, provider, structured=True)
+    assert result.uncertain is True
+    assert result.text == '№650–850, Демидович.'
+
+
+def test_numbers_from_photo_ocr_are_valid_evidence():
+    bundle = EventBundle(
+        group_id='g', topic_id='t',
+        messages=(Message(id=1, text='ДЗ по математике',
+                          sent_at='2026-12-14T10:00:00+03:00',
+                          ocr_text='№650–750, Демидович'),),
+    )
+    provider = FixedProvider({'kind': 'new_homework', 'text': '№650–750, Демидович.',
+                              'source_ids': [1], 'uncertain': False})
+    result = detect_homework(bundle, provider, structured=True)
+    assert result.uncertain is False
