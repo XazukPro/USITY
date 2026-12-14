@@ -49,6 +49,23 @@ def test_only_owner_issues_one_time_code_and_controls_topic(setup):
     ).json() == {"connected": False}
 
 
+def test_new_owner_can_claim_existing_topic_after_transfer(setup):
+    s = setup
+    with s["engine"].begin() as db:
+        db.execute(update(Membership).where(Membership.user_id == s["users"]["admin"]).values(role="owner"))
+        db.execute(TelegramIntegration.__table__.insert(), {
+            "group_id": s["group"], "chat_id": "-100123", "topic_id": "42", "owner_telegram_id": None,
+        })
+    path = f"/groups/{s['group']}/telegram/connect-code"
+    code = s["client"].post(path, headers=headers(s)).json()["code"]
+    with pytest.raises(ConnectionDenied):
+        connect_topic(s["engine"], code, "-100123", "43", "new-owner")
+    assert connect_topic(s["engine"], code, "-100123", "42", "new-owner") == s["group"]
+    with pytest.raises(ConnectionDenied):
+        disconnect_topic(s["engine"], "-100123", "42", "old-owner")
+    assert disconnect_topic(s["engine"], "-100123", "42", "new-owner")
+
+
 def test_only_connected_topic_is_batched_and_retries_are_idempotent(setup):
     s = setup
     with s["engine"].begin() as db:
