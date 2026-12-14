@@ -373,9 +373,15 @@ def _prepare_photos(engine, integration, chunk, downloader, ocr, photo_storage):
                 provider_name = getattr(ocr, "provider_name", "yandex")
                 if not isinstance(provider_name, str):
                     provider_name = "yandex"
-                current.ocr_model = provider_name + ":" + getattr(ocr, "model", "unknown")
-                alternative = getattr(prepared.bundle.messages[0].ocr_raw, "alternative", None)
-                current.ocr_alternative = alternative if isinstance(alternative, str) else None
+                current.ocr_model = (
+                    provider_name + ":" + getattr(ocr, "model", "unknown")
+                )
+                alternative = getattr(
+                    prepared.bundle.messages[0].ocr_raw, "alternative", None
+                )
+                current.ocr_alternative = (
+                    alternative if isinstance(alternative, str) else None
+                )
                 if current.ocr_alternative is not None:
                     current.ocr_alternative_model = "gigachat:" + ocr.alternative_model
                 current.retry_at = None
@@ -407,6 +413,7 @@ def process_ready_messages(
     downloader=None,
     ocr=None,
     photo_storage=None,
+    auto_publish=False,
 ) -> list[str | None]:
     """Called by the bot worker; a failed model call leaves messages for retry."""
     cutoff = utc_now() - QUIET_PERIOD
@@ -480,7 +487,12 @@ def process_ready_messages(
                 from app.live_pipeline import process_bundle
 
                 draft_id = process_bundle(
-                    engine, integration, event_id, chunk, provider
+                    engine,
+                    integration,
+                    event_id,
+                    chunk,
+                    provider,
+                    auto_publish=auto_publish,
                 )
             else:
                 draft_id = ingest_homework(
@@ -491,6 +503,10 @@ def process_ready_messages(
                     provider,
                     model_version,
                 )
+            if five_agents and auto_publish and draft_id and photo_storage:
+                from app.auto_publication import publish_photo_materials
+
+                publish_photo_materials(engine, draft_id, photo_storage)
             with Session(engine) as marking, marking.begin():
                 active = marking.get(TelegramIntegration, integration.group_id)
                 if (

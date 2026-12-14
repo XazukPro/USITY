@@ -205,7 +205,9 @@ def _merge_continuation_runs(previous_runs, current_runs):
     return merged
 
 
-def process_bundle(engine, integration, event_id, chunk, provider):
+def process_bundle(
+    engine, integration, event_id, chunk, provider, *, auto_publish=False
+):
     now = utc_now().astimezone(STUDY_TIMEZONE)
     input_ids = {row.message_id for row in chunk}
     with Session(engine) as db:
@@ -328,9 +330,11 @@ def process_bundle(engine, integration, event_id, chunk, provider):
             row.text,
             row.sent_at.isoformat(),
             ocr_alternative=photos[row.message_id].ocr_alternative
-            if row.message_id in photos else None,
+            if row.message_id in photos
+            else None,
             ocr_alternative_model=photos[row.message_id].ocr_alternative_model
-            if row.message_id in photos else None,
+            if row.message_id in photos
+            else None,
             ocr_raw=photos[row.message_id].ocr_raw
             if row.message_id in photos
             else None,
@@ -478,6 +482,16 @@ def process_bundle(engine, integration, event_id, chunk, provider):
             draft.prompt_version = "five-agent-v2"
             draft.proposal_set = proposal_set
             db.flush()
+            if auto_publish:
+                from app.auto_publication import (
+                    apply_changes,
+                    publish_homework,
+                    publish_link_materials,
+                )
+
+                apply_changes(db, draft)
+                publish_link_materials(db, draft)
+                publish_homework(db, draft)
         draft_id = draft.id if draft else None
         db.add(
             IngestedEvent(

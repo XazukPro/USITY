@@ -299,7 +299,7 @@ class SettingsPage extends StatelessWidget {
           group([
             row(
               Icons.fact_check_outlined,
-              'Проверка ДЗ',
+              'Проверка и журнал',
               value: '$pending',
               tap: onReview,
             ),

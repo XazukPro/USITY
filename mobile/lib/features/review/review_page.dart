@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../data/usity_api.dart';
 import '../../domain/schedule.dart';
 import '../../theme/tokens.dart';
+import 'action_journal_page.dart';
 
 String agentLabel(String id) => switch (id) {
   'homework_detection' => 'Поиск ДЗ',
@@ -430,6 +431,23 @@ class _ReviewPageState extends State<ReviewPage> {
     appBar: AppBar(
       title: const Text('Проверка ДЗ'),
       actions: [
+        IconButton(
+          tooltip: 'Журнал действий',
+          icon: const Icon(Icons.history),
+          onPressed: () async {
+            await Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => ActionJournalPage(
+                  api: widget.api,
+                  groupId: widget.groupId,
+                  lessons: widget.lessons,
+                  subjectGroupCounts: widget.subjectGroupCounts,
+                ),
+              ),
+            );
+            if (mounted) refresh();
+          },
+        ),
         IconButton(
           onPressed: refresh,
           icon: const Icon(Icons.refresh),
