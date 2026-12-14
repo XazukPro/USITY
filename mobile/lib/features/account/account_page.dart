@@ -34,10 +34,18 @@ String? invitationToken(String text) {
 }
 
 class AccountPage extends StatefulWidget {
-  const AccountPage({super.key, required this.baseUrl, this.apiFactory});
+  const AccountPage({
+    super.key,
+    required this.baseUrl,
+    this.apiFactory,
+    this.plannerBuilder,
+  });
   final String baseUrl;
   @visibleForTesting
   final UsityApi Function(String token)? apiFactory;
+  @visibleForTesting
+  final Widget Function(UsityApi, Map<String, dynamic>, ValueChanged<String>)?
+  plannerBuilder;
   @override
   State<AccountPage> createState() => _AccountState();
 }
@@ -51,6 +59,7 @@ class _AccountState extends State<AccountPage> {
   StreamSubscription<Uri>? subscription;
   String get key => 'usity.session.${Uri.encodeComponent(widget.baseUrl)}';
   late UsityApi api;
+  UsityApi? plannerApi;
   Map<String, dynamic>? profile;
   bool sent = false, busy = true;
   bool codeMayHaveBeenSent = false;
@@ -61,6 +70,7 @@ class _AccountState extends State<AccountPage> {
   void initState() {
     super.initState();
     api = client('');
+    plannerApi = null;
     subscription = links.uriLinkStream.listen(readInvite, onError: (_) {});
     restore();
   }
@@ -123,6 +133,7 @@ class _AccountState extends State<AccountPage> {
     final accountId = profile?['user_id'] as String?;
     api.close();
     api = client('');
+    plannerApi = null;
     profile = null;
     sent = false;
     codeMayHaveBeenSent = false;
@@ -148,6 +159,22 @@ class _AccountState extends State<AccountPage> {
       problem = 'Действие не удалось. Попробуйте ещё раз.';
     }
     if (mounted) setState(() => busy = false);
+  }
+
+  void sessionEnded(String result) {
+    unawaited(
+      run(() async {
+        if (result == 'logout') {
+          await clear();
+        } else {
+          profile = null;
+          plannerApi = null;
+          if (mounted) setState(() {});
+          await storage.delete(key: '$key.profile');
+          profile = await loadProfile();
+        }
+      }),
+    );
   }
 
   @override
@@ -223,6 +250,15 @@ class _AccountState extends State<AccountPage> {
       child: Text(label),
     );
     final data = profile;
+    if (data != null && data['group_id'] != null) {
+      final scheduleApi = plannerApi ??= client(api.token);
+      return widget.plannerBuilder?.call(scheduleApi, data, sessionEnded) ??
+          AccountPlannerPage(
+            api: scheduleApi,
+            profile: data,
+            onSessionEnd: sessionEnded,
+          );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('USITY')),
       body: SafeArea(
@@ -325,30 +361,6 @@ class _AccountState extends State<AccountPage> {
                 ),
                 const SizedBox(height: Metrics.space2),
                 button('Вступить в группу', join),
-              ] else ...[
-                Text(switch (data['role']) {
-                  'owner' => 'Староста',
-                  'admin' => 'Администратор',
-                  _ => 'Студент',
-                }, style: TypeScale.heading),
-                const SizedBox(height: Metrics.space3),
-                button('Открыть расписание', () async {
-                  final scheduleApi = client(api.token);
-                  final result = await Navigator.push<String>(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          AccountPlannerPage(api: scheduleApi, profile: data),
-                    ),
-                  );
-                  if (result == 'logout') {
-                    await clear();
-                  } else if (result == 'denied') {
-                    profile = null;
-                    await storage.delete(key: '$key.profile');
-                    profile = await loadProfile();
-                  }
-                }),
               ],
             ],
             if (hasSession && data?['group_id'] == null)
