@@ -352,3 +352,30 @@ def test_model_date_without_literal_evidence_requires_review():
         bundle(), provider, datetime.fromisoformat("2026-11-08T12:00:00+03:00")
     )
     assert "model_date_requires_review" in run.proposals[0].uncertainty
+
+
+def test_ignored_explicit_deadline_requires_review():
+    from dataclasses import replace
+
+    original = bundle()
+    event = replace(
+        original,
+        messages=(
+            replace(
+                original.messages[0], text="По матану сдать 10.11.2026 решить листок"
+            ),
+        ),
+    )
+    provider = FixedProvider(
+        {
+            "subject_mention": "матану",
+            "subgroup_mentions": [],
+            "deadline_kind": "none",
+            "deadline_date": None,
+            "source_ids": [7],
+        }
+    )
+    run = run_schedule_binding(
+        event, provider, datetime.fromisoformat("2026-11-08T12:00:00+03:00")
+    )
+    assert "model_date_requires_review" in run.proposals[0].uncertainty

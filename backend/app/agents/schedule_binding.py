@@ -358,14 +358,27 @@ def run_schedule_binding(
         if not competing:
             candidates = [model_id]
             uncertainty.append("llm_subject_requires_review")
-    if (
-        response["deadline_kind"] == "next_lesson"
-        and response["deadline_date"] is not None
-    ) or (
-        response["deadline_kind"] == "date"
-        and not contains_explicit_date(
-            evidence, datetime.fromisoformat(response["deadline_date"]).date()
+    deadline_hint = bool(
+        re.search(
+            r"(?<!\d)\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?(?!\d)"
+            r"|\b(?:завтра|послезавтра|понедельник\w*|вторник\w*|сред[аыуеой]+"
+            r"|четверг\w*|пятниц\w*|суббот\w*|воскресень\w*)\b",
+            evidence,
+            re.IGNORECASE,
         )
+    )
+    if (
+        (
+            response["deadline_kind"] == "next_lesson"
+            and response["deadline_date"] is not None
+        )
+        or (
+            response["deadline_kind"] == "date"
+            and not contains_explicit_date(
+                evidence, datetime.fromisoformat(response["deadline_date"]).date()
+            )
+        )
+        or (response["deadline_kind"] in {"none", "next_lesson"} and deadline_hint)
     ):
         uncertainty.append("model_date_requires_review")
     subject_id = candidates[0] if len(candidates) == 1 else None
