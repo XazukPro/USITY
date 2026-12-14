@@ -252,6 +252,25 @@ def test_ownership_transfer_requires_member_and_revokes_old_owner(stand):
     assert c.post(path, headers=owner, json={"user_id": student_id}).status_code == 403
 
 
+def test_delete_account_requires_owner_transfer_and_revokes_all_access(stand):
+    c, _, url = stand
+    owner, student = login(stand, "owner"), login(stand, "student")
+    group = c.post("/account/group", headers=owner, json=semester()).json()
+    invite = group["invite_url"].split("/")[-1]
+    assert c.post("/account/join", headers=student, json={"invite": invite}).is_success
+    assert c.delete("/account", headers=owner).status_code == 409
+    student_id = c.get("/account", headers=student).json()["user_id"]
+    assert c.put("/account/subgroups", headers=student, json={"choices": {"Алгебра": 1}}).is_success
+    assert c.delete("/account", headers=student).json() == {"deleted": True}
+    assert c.get("/account", headers=student).status_code == 401
+    with Session(make_engine(url)) as db:
+        from app.models import Account, Membership, SubjectChoice
+        assert db.get(Account, student_id) is None
+        assert db.get(Membership, student_id) is None
+        assert db.get(SubjectChoice, (student_id, "Алгебра")) is None
+    assert c.get("/account", headers=owner).json()["role"] == "owner"
+
+
 def test_atomic_group_join_and_subgroup_isolation(stand):
     c, _, _ = stand
     owner, student, outsider = [login(stand, n) for n in ["owner", "student", "other"]]

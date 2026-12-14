@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request
 from pydantic import Field, field_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.auth import token_digest
 from app.group_access import SemesterInput, validated_choices
@@ -13,15 +13,20 @@ from app.mail_codes import send_code, verify_code
 from app.models import (
     Account,
     AccountSession,
+    ActionEvent,
+    Completion,
+    Draft,
+    EmailCode,
     GroupDetails,
     Membership,
+    SessionToken,
     StudyGroup,
     SubjectChoice,
     TelegramConnectCode,
     TelegramIntegration,
     utc_now,
 )
-from app.personal_tasks import install_personal_tasks
+from app.personal_tasks import PersonalTask, TaskReceipt, install_personal_tasks
 from app.schemas import InputModel
 
 
@@ -160,6 +165,41 @@ def install_accounts(app, DB, mail):
         db.delete(session)
         db.commit()
         return {"ok": True}
+
+    @app.delete("/account")
+    def delete_account(db: DB, session: Identity):
+        from app.material_library import BlobCleanup, Material, _drain, _storage
+
+        uid = session.user_id
+        account = db.scalar(select(Account).where(Account.id == uid).with_for_update())
+        member = db.get(Membership, uid)
+        if member is not None:
+            db.scalar(select(StudyGroup).where(StudyGroup.id == member.group_id).with_for_update())
+            db.refresh(member)
+            if member.role == "owner":
+                raise HTTPException(409, "Перед удалением передайте права старосты")
+        rows = db.scalars(select(Material).where(Material.creator == uid, Material.scope == "personal").with_for_update()).all()
+        for row in rows:
+            if row.blob_key and db.get(BlobCleanup, row.blob_key) is None:
+                db.add(BlobCleanup(blob_key=row.blob_key, due=utc_now()))
+            db.delete(row)
+        db.execute(update(Material).where(Material.creator == uid).values(creator="deleted"))
+        db.execute(update(Material).where(Material.reviewed_by == uid).values(reviewed_by=None))
+        db.execute(update(Draft).where(Draft.decided_by == uid).values(decided_by=None))
+        db.execute(update(ActionEvent).where(ActionEvent.actor == uid).values(actor="deleted"))
+        db.execute(update(ActionEvent).where(ActionEvent.checked_by == uid).values(checked_by=None))
+        for model in (Completion, SubjectChoice, SessionToken, PersonalTask, TaskReceipt, AccountSession):
+            db.execute(delete(model).where(model.user_id == uid))
+        if member is not None:
+            db.delete(member)
+        db.execute(delete(EmailCode).where(EmailCode.email == account.email))
+        db.delete(account)
+        db.commit()
+        try:
+            _drain(db, _storage(app, db))
+        except Exception:
+            pass  # The durable cleanup queue will retry when storage is available.
+        return {"deleted": True}
 
     @app.get("/account/ownership-candidates")
     def ownership_candidates(db: DB, session: Identity):

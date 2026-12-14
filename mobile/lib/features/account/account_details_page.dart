@@ -150,6 +150,47 @@ class _AccountDetailsPageState extends State<AccountDetailsPage> {
     ),
   );
 
+  Future<void> deleteAccount() async {
+    if (widget.profile['role'] == 'owner') return deleteInfo();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Удалить аккаунт?'),
+        content: const Text(
+          'Личные задачи и материалы будут удалены, вы выйдете из группы.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => busy = true);
+    try {
+      await widget.api.request('DELETE', '/account');
+      if (mounted) Navigator.pop(context, true);
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Не удалось удалить аккаунт. Проверьте соединение и повторите.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
@@ -203,7 +244,7 @@ class _AccountDetailsPageState extends State<AccountDetailsPage> {
             child: const Text('Выйти из аккаунта'),
           ),
           TextButton(
-            onPressed: busy ? null : deleteInfo,
+            onPressed: busy ? null : deleteAccount,
             style: TextButton.styleFrom(foregroundColor: p.dangerInk),
             child: const Text('Удалить аккаунт'),
           ),
