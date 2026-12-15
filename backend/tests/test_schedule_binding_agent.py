@@ -390,7 +390,7 @@ def test_weekday_deadline_does_not_choose_an_earlier_lesson():
         event, provider, datetime.fromisoformat("2026-11-09T13:00:00+03:00")
     ).proposals[0]
     assert proposal.fields["lesson_id"] == "math-thursday"
-    assert "model_date_requires_review" in proposal.uncertainty
+    assert "model_date_requires_review" not in proposal.uncertainty
     no_thursday = replace(event, lessons=original.lessons)
     proposal = run_schedule_binding(
         no_thursday, provider, datetime.fromisoformat("2026-11-09T13:00:00+03:00")
@@ -399,7 +399,7 @@ def test_weekday_deadline_does_not_choose_an_earlier_lesson():
     assert "no_future_matching_lesson" in proposal.uncertainty
 
 
-def test_before_friday_proposes_friday_lesson_for_review():
+def test_before_friday_binds_friday_lesson():
     from dataclasses import replace
 
     original = bundle()
@@ -435,6 +435,44 @@ def test_before_friday_proposes_friday_lesson_for_review():
         event, provider, datetime.fromisoformat("2026-11-09T13:00:00+03:00")
     ).proposals[0]
     assert proposal.fields["lesson_id"] == "math-friday"
+    assert "model_date_requires_review" not in proposal.uncertainty
+
+
+def test_before_friday_with_another_date_remains_on_review():
+    from dataclasses import replace
+
+    original = bundle()
+    event = replace(
+        original,
+        messages=(
+            replace(
+                original.messages[0],
+                text="По матану до пятницы или 14.11",
+                sent_at="2026-11-09T12:00:00+03:00",
+            ),
+        ),
+        lessons=(
+            *original.lessons,
+            {
+                "id": "math-friday",
+                "subject_id": "math",
+                "starts_at": "2026-11-13T09:00:00+03:00",
+                "subgroup_ids": [],
+            },
+        ),
+    )
+    provider = FixedProvider(
+        {
+            "subject_mention": "матану",
+            "subgroup_mentions": [],
+            "deadline_kind": "none",
+            "deadline_date": None,
+            "source_ids": [7],
+        }
+    )
+    proposal = run_schedule_binding(
+        event, provider, datetime.fromisoformat("2026-11-09T13:00:00+03:00")
+    ).proposals[0]
     assert "model_date_requires_review" in proposal.uncertainty
 
 

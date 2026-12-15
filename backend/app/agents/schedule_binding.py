@@ -402,7 +402,21 @@ def run_schedule_binding(
         )
     )
     relative_day = _relative_weekday(bundle, source_ids)
-    if (
+    weekday_mentions = re.findall(
+        r"\b(?:понедельник\w*|вторник\w*|сред[аыуеой]+|четверг\w*|пятниц\w*|суббот\w*|воскресень\w*)\b",
+        evidence,
+        re.IGNORECASE,
+    )
+    reliable_weekday = (
+        bool(relative_day)
+        and len(weekday_mentions) == 1
+        and not re.search(
+            r"(?<!\d)\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?(?!\d)|\b(?:сегодня|завтра|послезавтра)\b",
+            evidence,
+            re.IGNORECASE,
+        )
+    )
+    if not reliable_weekday and (
         (
             response["deadline_kind"] == "next_lesson"
             and response["deadline_date"] is not None
@@ -442,7 +456,7 @@ def run_schedule_binding(
         )
         if relative_day:
             deadline_date = relative_day.isoformat()
-            if "model_date_requires_review" not in uncertainty:
+            if not reliable_weekday and "model_date_requires_review" not in uncertainty:
                 uncertainty.append("model_date_requires_review")
         unresolved_deadline = (
             deadline_hint and not deadline_date and not relative_day
