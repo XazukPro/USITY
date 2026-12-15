@@ -10,6 +10,7 @@ from app.agents.contracts import AgentRun, EventBundle
 from app.agents.duplicates import run_duplicate_conflict
 from app.agents.homework import run_homework_detection
 from app.agents.materials import run_material_proposal
+from app.agents.providers import ModelProviderError, ProviderHttpError
 from app.agents.schedule_binding import run_schedule_binding
 
 AGENT_IDS = (
@@ -45,7 +46,9 @@ class _BoundAgent:
         return run_assignment_change(bundle, self.provider, self.now.date())
 
 
-def build_default_agents(provider: object, now: str | datetime) -> tuple[RegisteredAgent, ...]:
+def build_default_agents(
+    provider: object, now: str | datetime
+) -> tuple[RegisteredAgent, ...]:
     """Bind the same replaceable LLM adapter to each independent agent."""
     current = datetime.fromisoformat(now) if isinstance(now, str) else now
     if current.tzinfo is None:
@@ -57,7 +60,8 @@ def build_default_agents(provider: object, now: str | datetime) -> tuple[Registe
         _BoundAgent(
             agent_id,
             bind_gigachat_agent(provider, agent_id)
-            if isinstance(provider, GigaChatProvider) else provider,
+            if isinstance(provider, GigaChatProvider)
+            else provider,
             current,
         )
         for agent_id in AGENT_IDS
@@ -75,7 +79,18 @@ def run_all_agents(
     runs = []
     for agent in agents:
         try:
-            run = agent.run(bundle)
+            try:
+                run = agent.run(bundle)
+            except ModelProviderError as exc:
+                if isinstance(exc, ProviderHttpError) and exc.status not in (
+                    429,
+                    500,
+                    502,
+                    503,
+                    504,
+                ):
+                    raise
+                run = agent.run(bundle)
             if run.agent_id != agent.agent_id:
                 raise ValueError("agent returned another agent ID")
             run.validate(bundle)
@@ -83,4 +98,3 @@ def run_all_agents(
             run = AgentRun.failed(agent.agent_id, type(exc).__name__)
         runs.append(run)
     return tuple(runs)
-
