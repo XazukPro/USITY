@@ -46,6 +46,9 @@ def run_duplicate_conflict(bundle: EventBundle, llm: LlmProvider) -> AgentRun:
             raise ValueError("duplicate fields are invalid")
         assignment_id = item["assignment_id"]
         source_ids = item["source_ids"]
+        inferred_source = source_ids == [] and len(bundle.messages) == 1
+        if inferred_source:
+            source_ids = [bundle.messages[0].id]
         if assignment_id not in active_ids:
             raise ValueError("assignment ID is not active")
         if (
@@ -66,7 +69,14 @@ def run_duplicate_conflict(bundle: EventBundle, llm: LlmProvider) -> AgentRun:
                 source_ids=tuple(source_ids),
                 fields={"assignment_id": assignment_id},
                 reason=item["reason"].strip(),
-                uncertainty=("model_uncertain",) if item["uncertain"] else (),
+                uncertainty=tuple(
+                    flag
+                    for flag, present in (
+                        ("model_uncertain", item["uncertain"]),
+                        ("source_inferred_requires_review", inferred_source),
+                    )
+                    if present
+                ),
             )
         )
     if not proposals:
@@ -81,4 +91,3 @@ def run_duplicate_conflict(bundle: EventBundle, llm: LlmProvider) -> AgentRun:
         model_version=getattr(llm, "model_name", "unknown"),
         prompt_version=PROMPT_VERSION,
     )
-
