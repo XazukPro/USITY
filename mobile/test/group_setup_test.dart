@@ -3,8 +3,72 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:usity/domain/group_setup.dart';
 import 'package:usity/domain/schedule.dart';
 import 'package:usity/main.dart';
+import 'package:usity/features/onboarding/owner_wizard.dart';
 
 void main() {
+  testWidgets('a reusable lesson template fills multiple timetable slots', (
+    t,
+  ) async {
+    GroupSetup? result;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                result = await Navigator.push<GroupSetup>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        OwnerWizard(today: DateTime(2026, 9, 1), server: true),
+                  ),
+                );
+              },
+              child: const Text('Начать'),
+            ),
+          ),
+        ),
+      ),
+    );
+    Future<void> tap(String label) async {
+      await t.pump();
+      final f = find.text(label).last;
+      await t.ensureVisible(f);
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    await tap('Начать');
+    await t.enterText(find.byKey(const Key('group-name')), 'Б26');
+    await tap('Далее');
+    await tap('Добавить предмет');
+    await t.enterText(find.byKey(const Key('subject-name')), 'Математика');
+    await tap('Сохранить');
+    await tap('Создать заготовку пары');
+    await t.enterText(find.byKey(const Key('slot-teacher')), 'Иванова');
+    await t.enterText(find.byKey(const Key('slot-room')), '401');
+    await tap('Сохранить');
+    await tap('Далее');
+    for (var i = 0; i < 2; i++) {
+      await tap('Добавить из заготовки');
+      await tap('Математика');
+      expect(
+        t
+            .widget<TextFormField>(find.byKey(const Key('slot-teacher')))
+            .initialValue,
+        'Иванова',
+      );
+      await tap('Сохранить');
+    }
+    await tap('Подтвердить расписание');
+    expect(result!.slots.length, 2);
+    expect(
+      result!.slots.every(
+        (slot) => slot.teacher == 'Иванова' && slot.room == '401',
+      ),
+      isTrue,
+    );
+  });
   test('first partial week is odd; inclusive semester bounds and subject subgroups', () {
     final draft = GroupSetup(DateTime(2026, 9, 2))
       ..end = DateTime(2026, 9, 21)
@@ -90,6 +154,16 @@ void main() {
       await tap('Настройки');
       expect(find.text('Староста · 1 участник'), findsOneWidget);
       expect(find.text('Подключение пропущено'), findsOneWidget);
+      await t.drag(
+        find
+            .ancestor(
+              of: find.text('Выйти из демо').last,
+              matching: find.byType(ListView),
+            )
+            .first,
+        const Offset(0, -180),
+      );
+      await t.pumpAndSettle();
       await tap('Выйти из демо');
       await tap('Выйти');
       await tap('Расписание');

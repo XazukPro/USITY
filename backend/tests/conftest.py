@@ -5,6 +5,8 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.engine import make_url
+from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.api import create_app
 from app.db import Base, make_engine
@@ -14,6 +16,18 @@ from app.models import Draft, Lesson, Membership, SessionToken, StudyGroup
 @pytest.fixture
 def setup(tmp_path):
     url = os.getenv("USITY_TEST_DATABASE_URL", f"sqlite:///{tmp_path}/review.db")
+    schema = None
+    maintenance = None
+    if url.startswith("postgresql"):
+        schema = "test_fixture_" + uuid4().hex
+        maintenance = make_engine(url)
+        with maintenance.begin() as connection:
+            connection.execute(CreateSchema(schema))
+        url = (
+            make_url(url)
+            .update_query_dict({"options": f"-csearch_path={schema}"})
+            .render_as_string(hide_password=False)
+        )
     engine = make_engine(url)
     Base.metadata.create_all(engine)
     suffix = uuid4().hex
@@ -114,3 +128,7 @@ def setup(tmp_path):
             )
         )
     engine.dispose()
+    if maintenance is not None:
+        with maintenance.begin() as connection:
+            connection.execute(DropSchema(schema, cascade=True))
+        maintenance.dispose()

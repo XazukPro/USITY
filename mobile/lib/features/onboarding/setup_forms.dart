@@ -36,6 +36,13 @@ class _SubjectState extends State<SubjectForm> {
     )) {
       return 'Этот вид или подгруппа уже используются в расписании';
     }
+    if (widget.setup.templates.any(
+      (t) =>
+          t.subjectId == widget.original?.id &&
+          (!kinds.contains(t.kind) || (t.subgroup ?? 0) > groups),
+    )) {
+      return 'Этот вид или подгруппа используются в заготовке';
+    }
     return null;
   }
 
@@ -66,7 +73,9 @@ class _SubjectState extends State<SubjectForm> {
       Wrap(
         spacing: Metrics.space2,
         children: [
-          for (final kind in LessonKind.values)
+          for (final kind in LessonKind.values.where(
+            (kind) => kind != LessonKind.unspecified,
+          ))
             FilterChip(
               label: Text(kind.label),
               selected: kinds.contains(kind),
@@ -106,30 +115,39 @@ class SlotForm extends StatefulWidget {
     required this.setup,
     required this.weekday,
     this.original,
+    this.template,
+    this.templateOnly = false,
   });
   final GroupSetup setup;
   final int weekday;
   final SetupSlot? original;
+  final SetupTemplate? template;
+  final bool templateOnly;
   @override
   State<SlotForm> createState() => _SlotState();
 }
 
 class _SlotState extends State<SlotForm> {
   late SetupSubject subject = widget.original == null
-      ? widget.setup.subjects.first
+      ? widget.setup.subject(
+          widget.template?.subjectId ?? widget.setup.subjects.first.id,
+        )
       : widget.setup.subject(widget.original!.subjectId);
-  late LessonKind kind = widget.original?.kind ?? subject.kinds.first;
+  late LessonKind kind =
+      widget.original?.kind ?? widget.template?.kind ?? subject.kinds.first;
   late int start = widget.original?.start ?? 510,
       end = widget.original?.end ?? 605;
   late WeekPattern pattern = widget.setup.alternating
       ? (widget.original?.pattern ?? WeekPattern.all)
       : WeekPattern.all;
-  late int group = widget.original?.subgroup ?? 0;
-  late String teacher = widget.original?.teacher ?? '',
-      room = widget.original?.room == 'Онлайн'
+  late int group = widget.original?.subgroup ?? widget.template?.subgroup ?? 0;
+  late String teacher =
+          widget.original?.teacher ?? widget.template?.teacher ?? '',
+      room = (widget.original?.room ?? widget.template?.room) == 'Онлайн'
           ? ''
-          : widget.original?.room ?? '';
-  late bool online = widget.original?.room == 'Онлайн';
+          : widget.original?.room ?? widget.template?.room ?? '';
+  late bool online =
+      (widget.original?.room ?? widget.template?.room) == 'Онлайн';
   SetupSlot get draft => SetupSlot(
     subjectId: subject.id,
     weekday: widget.weekday,
@@ -142,6 +160,7 @@ class _SlotState extends State<SlotForm> {
     subgroup: group == 0 ? null : group,
   );
   String? get error {
+    if (widget.templateOnly) return null;
     if (start >= end) return 'Окончание должно быть позже начала';
     if (widget.setup.dates(draft).isEmpty) {
       return 'В семестре нет такого дня с выбранной чётностью';
@@ -171,7 +190,11 @@ class _SlotState extends State<SlotForm> {
 
   @override
   Widget build(BuildContext context) => _Sheet(
-    title: widget.original == null ? 'Добавить пару' : 'Изменить пару',
+    title: widget.templateOnly
+        ? 'Заготовка пары'
+        : widget.original == null
+        ? 'Добавить пару'
+        : 'Изменить пару',
     onSave:
         teacher.trim().isEmpty ||
             (!online && room.trim().isEmpty) ||
@@ -207,23 +230,24 @@ class _SlotState extends State<SlotForm> {
             ),
         ],
       ),
-      Row(
-        children: [
-          Expanded(
-            child: OutlinedButton(
-              onPressed: () => time(true),
-              child: Text('С ${clockTime(start)}'),
+      if (!widget.templateOnly)
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () => time(true),
+                child: Text('С ${clockTime(start)}'),
+              ),
             ),
-          ),
-          const SizedBox(width: Metrics.space2),
-          Expanded(
-            child: OutlinedButton(
-              onPressed: () => time(false),
-              child: Text('До ${clockTime(end)}'),
+            const SizedBox(width: Metrics.space2),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () => time(false),
+                child: Text('До ${clockTime(end)}'),
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
       TextFormField(
         initialValue: teacher,
         key: const Key('slot-teacher'),
@@ -255,7 +279,7 @@ class _SlotState extends State<SlotForm> {
           ],
           onChanged: (v) => setState(() => group = v!),
         ),
-      if (widget.setup.alternating)
+      if (!widget.templateOnly && widget.setup.alternating)
         Wrap(
           spacing: Metrics.space2,
           children: [

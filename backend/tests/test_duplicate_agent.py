@@ -33,9 +33,7 @@ def bundle():
                 sent_at="2026-11-08T10:00:00+03:00",
             ),
         ),
-        active_assignments=(
-            {"id": "assignment-1", "text": "Решить номера 4 и 5"},
-        ),
+        active_assignments=({"id": "assignment-1", "text": "Решить номера 4 и 5"},),
     )
 
 
@@ -80,3 +78,39 @@ def test_rejects_unknown_assignment_id():
             ),
         )
 
+
+def test_missing_source_for_single_message_is_flagged_for_review():
+    response = {
+        "duplicates": [
+            {
+                "assignment_id": "assignment-1",
+                "source_ids": [],
+                "reason": "Возможный дубль",
+                "uncertain": False,
+            }
+        ]
+    }
+    run = run_duplicate_conflict(bundle(), FixedProvider(response))
+    assert run.proposals[0].source_ids == (1,)
+    assert "source_inferred_requires_review" in run.proposals[0].uncertainty
+
+
+def test_missing_source_for_several_messages_is_rejected():
+    from dataclasses import replace
+
+    original = bundle()
+    multiple = replace(
+        original, messages=(*original.messages, replace(original.messages[0], id=2))
+    )
+    response = {
+        "duplicates": [
+            {
+                "assignment_id": "assignment-1",
+                "source_ids": [],
+                "reason": "Возможный дубль",
+                "uncertain": False,
+            }
+        ]
+    }
+    with pytest.raises(ValueError, match="source IDs"):
+        run_duplicate_conflict(multiple, FixedProvider(response))

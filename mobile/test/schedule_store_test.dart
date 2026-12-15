@@ -6,8 +6,53 @@ import 'package:http/testing.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:usity/data/usity_api.dart';
 import 'package:usity/data/schedule_store.dart';
+import 'package:usity/data/offline_plan.dart';
+import 'package:usity/data/task_store.dart';
+import 'package:usity/domain/schedule.dart';
 
 void main() {
+  test(
+    'owner sees their subgroup while retaining all lessons for review',
+    () async {
+      sqfliteFfiInit();
+      final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      addTearDown(db.close);
+      final plan = OfflinePlan(
+        TaskStore(db, 'u'),
+        ScheduleStore(db, 'scope', 'u', 'g'),
+        () {},
+        (_) {},
+      );
+      addTearDown(plan.dispose);
+      LessonOccurrence lesson(String id, String? subgroup) => LessonOccurrence(
+        id: id,
+        date: DateTime(2026, 12, 14),
+        startTime: '10:00',
+        endTime: '11:30',
+        subject: 'English',
+        teacher: '',
+        location: '',
+        homework: const [],
+        subgroup: subgroup,
+      );
+      plan.lessons.addAll([
+        lesson('all', null),
+        lesson('first', '1'),
+        lesson('second', '2'),
+      ]);
+      plan.personalChoices = {'English': 2};
+      expect(plan.visibleLessons.map((l) => l.id), ['all', 'second']);
+      expect(plan.lessons.length, 3);
+      final profile = {
+        'group_id': 'g',
+        'role': 'student',
+        'choices': {'English': 1},
+      };
+      final first = OfflinePlan.scopeFor(profile);
+      profile['choices'] = {'English': 2};
+      expect(OfflinePlan.scopeFor(profile), isNot(first));
+    },
+  );
   test(
     'offline completion survives reopening and newer homework wins on replay',
     () async {

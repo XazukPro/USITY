@@ -59,6 +59,16 @@ void main() {
               location: '',
               homework: const [],
             ),
+            LessonOccurrence(
+              id: 'physics',
+              date: DateTime(2030, 1, 2),
+              startTime: '12:00',
+              endTime: '13:30',
+              subject: 'Физика',
+              teacher: '',
+              location: '',
+              homework: const [],
+            ),
           ],
         ),
       ),
@@ -76,9 +86,14 @@ void main() {
       isNull,
     );
     await tester.enterText(find.byType(TextFormField), 'Решить номера 4 и 5');
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byKey(const Key('review-subject')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Математика · 1.1 · 10:00').last);
+    await tester.tap(find.text('Математика').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    await tester.pumpAndSettle();
+    expect(find.text('2.1 · 12:00'), findsNothing);
+    await tester.tap(find.text('1.1 · 10:00').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Опубликовать'));
     await tester.pumpAndSettle();
@@ -89,6 +104,104 @@ void main() {
       'lesson_id': 'lesson',
     });
     expect(find.text('Всё проверено'), findsOneWidget);
+  });
+
+  testWidgets('photo remains available after OCR failure and retries', (
+    tester,
+  ) async {
+    var requests = 0;
+    final api = UsityApi(
+      baseUrl: 'https://example.test',
+      token: 'secret',
+      client: MockClient((request) async {
+        requests++;
+        expect(request.url.path, '/groups/g/review/d/photos/42');
+        expect(request.headers['Authorization'], 'Bearer secret');
+        return http.Response('unavailable', 503);
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewEditor(
+          api: api,
+          groupId: 'g',
+          lessons: const [],
+          draft: const ReviewDraft(
+            id: 'd',
+            text: 'Фото',
+            version: 1,
+            messages: [],
+            summary: ReviewSummary(
+              state: 'needs_review',
+              missingFields: ['photo_ocr'],
+            ),
+            sourceMessages: [
+              {
+                'id': 42,
+                'text': '',
+                'attachments': [
+                  {'id': '42', 'kind': 'photo'},
+                ],
+              },
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('Ошибка распознавания фото'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Показать фото'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Показать фото'));
+    await tester.pumpAndSettle();
+    expect(requests, 1);
+    await tester.tap(find.text('Не удалось загрузить фото · Повторить'));
+    await tester.pumpAndSettle();
+    expect(find.text('Показать фото'), findsOneWidget);
+  });
+
+  testWidgets('photo OCR text is visible before agent details', (tester) async {
+    final api = UsityApi(
+      baseUrl: 'https://example.test',
+      token: 'test',
+      client: MockClient((_) async => http.Response('{}', 200)),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewEditor(
+          api: api,
+          groupId: 'g',
+          lessons: const [],
+          draft: const ReviewDraft(
+            id: 'd',
+            text: 'Фото',
+            version: 1,
+            messages: [],
+            sourceMessages: [
+              {
+                'id': 42,
+                'text': '',
+                'ocr_raw': 'Решить номер 5',
+                'ocr_alternative': 'Решить номер 8',
+                'ocr_alternative_model': 'gigachat:GigaChat-2-Pro',
+                'attachments': [
+                  {'id': '42', 'kind': 'photo'},
+                ],
+              },
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Текст с фотографии'), findsOneWidget);
+    expect(find.text('Решить номер 5'), findsOneWidget);
+    expect(find.text('Решить номер 8'), findsOneWidget);
+    expect(find.textContaining('Результаты отличаются'), findsOneWidget);
+    expect(find.text('Различаются: 5, 8'), findsOneWidget);
+    expect(find.text('Показать фото'), findsOneWidget);
+    api.close();
   });
 
   testWidgets('expired selection is cleared without crashing the editor', (
@@ -128,9 +241,13 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byKey(const Key('review-subject')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Математика · 1.1 · 10:00').last);
+    await tester.tap(find.text('Математика').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1.1 · 10:00').last);
     await tester.pumpAndSettle();
     now = DateTime(2030, 1, 1, 11);
     await tester.enterText(find.byType(TextFormField), 'Правки');
@@ -170,11 +287,20 @@ void main() {
       ),
     );
 
-    expect(find.text('5 AI-агентов'), findsOneWidget);
-    expect(find.text('Новое ДЗ'), findsOneWidget);
-    expect(find.text('Привязка к расписанию'), findsOneWidget);
-    expect(find.text('Дубли и противоречия'), findsOneWidget);
-    expect(find.text('Учебные материалы'), findsOneWidget);
-    expect(find.text('Изменения и отмены'), findsOneWidget);
+    for (final label in [
+      '5 AI-агентов',
+      'Поиск ДЗ',
+      'Привязка к расписанию',
+      'Дубли и противоречия',
+      'Учебные материалы',
+      'Изменения и отмены',
+    ]) {
+      await tester.scrollUntilVisible(
+        find.text(label),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text(label), findsOneWidget);
+    }
   });
 }

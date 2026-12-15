@@ -15,6 +15,7 @@ from app.telegram import (
     connect_topic,
     disconnect_topic,
     process_ready_messages,
+    queue_photo_message,
     queue_text_message,
     topic_status,
 )
@@ -82,7 +83,22 @@ def create_router(engine):
     @router.message()
     async def incoming(message):
         source = _topic(message)
-        if source is None or not message.text:
+        if source is None:
+            return
+        if message.photo:
+            photo = message.photo[-1]
+            await asyncio.to_thread(
+                queue_photo_message,
+                engine,
+                *source,
+                message.message_id,
+                message.caption or "",
+                message.date,
+                photo.file_id,
+                photo.file_size,
+            )
+            return
+        if not message.text:
             return
         await asyncio.to_thread(
             queue_text_message,
@@ -96,11 +112,27 @@ def create_router(engine):
     return router
 
 
-async def _process_loop(engine, provider, model_version):
+async def _process_loop(
+    engine,
+    provider,
+    model_version,
+    downloader=None,
+    ocr=None,
+    photo_storage=None,
+    auto_publish=False,
+):
     while True:
         try:
             await asyncio.to_thread(
-                process_ready_messages, engine, provider, model_version
+                process_ready_messages,
+                engine,
+                provider,
+                model_version,
+                five_agents=True,
+                downloader=downloader,
+                ocr=ocr,
+                photo_storage=photo_storage,
+                auto_publish=auto_publish,
             )
         except Exception:
             LOG.exception("Telegram inbox processing failed; will retry")
@@ -124,8 +156,30 @@ async def run():
     )
     dispatcher = Dispatcher()
     dispatcher.include_router(create_router(engine))
+    from app.gigachat_vision import create_photo_ocr
+    from app.telegram_photo import TelegramPhotoDownload
+
+    bucket = os.getenv("USITY_MATERIALS_S3_BUCKET")
+    ocr = create_photo_ocr() if bucket else None
+    downloader = (
+        TelegramPhotoDownload(os.environ["USITY_TELEGRAM_BOT_TOKEN"]) if ocr else None
+    )
+    if bucket and ocr:
+        from app.material_library import PrivateS3
+
+        photo_storage = PrivateS3(bucket)
+    else:
+        photo_storage = None
     worker = asyncio.create_task(
-        _process_loop(engine, provider, provider.model)
+        _process_loop(
+            engine,
+            provider,
+            provider.model,
+            downloader,
+            ocr,
+            photo_storage,
+            auto_publish=os.getenv("USITY_AUTOPUBLISH", "false").lower() == "true",
+        )
     )
     try:
         async with Bot(os.environ["USITY_TELEGRAM_BOT_TOKEN"]) as bot:

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../data/offline_plan.dart';
 import '../../data/usity_api.dart';
@@ -9,17 +10,24 @@ import '../../shell/settings.dart';
 import '../../shell/tabs.dart';
 import '../materials/live_materials.dart';
 import '../review/review_page.dart';
+import '../account/telegram_page.dart';
+import '../account/subject_aliases_page.dart';
+import '../account/account_details_page.dart';
 import 'demo_tasks.dart';
 import 'planner_page.dart';
+import 'lesson_detail.dart';
+import 'ics_import_page.dart';
 
 class AccountPlannerPage extends StatefulWidget {
   const AccountPlannerPage({
     super.key,
     required this.api,
     required this.profile,
+    this.onSessionEnd,
   });
   final UsityApi api;
   final Map<String, dynamic> profile;
+  final ValueChanged<String>? onSessionEnd;
   @override
   State<AccountPlannerPage> createState() => _AccountPlannerState();
 }
@@ -28,12 +36,90 @@ class _AccountPlannerState extends State<AccountPlannerPage>
     with WidgetsBindingObserver {
   OfflinePlan? plan;
   int tab = 0;
-  bool syncing = false, again = false, foreground = true;
+  bool syncing = false,
+      again = false,
+      foreground = true,
+      changingSubgroups = false;
   String? problem;
   Timer? retry, expiry;
   DateTime? get expires =>
       DateTime.tryParse(widget.profile['session_expires_at'] ?? '');
   String get group => widget.profile['group_id'] as String;
+  late Map<String, int> choices = Map<String, int>.from(
+    widget.profile['choices'] as Map? ?? {},
+  );
+
+  Future<void> chooseSubgroup(String subject, int? subgroup) async {
+    if (syncing || changingSubgroups) {
+      throw const ApiException(0, 'Дождитесь завершения синхронизации.');
+    }
+    changingSubgroups = true;
+    final next = Map<String, int>.from(choices);
+    if (subgroup == null) {
+      next.remove(subject);
+    } else {
+      next[subject] = subgroup;
+    }
+    try {
+      await widget.api.chooseGroups(next);
+      if (!mounted) return;
+      setState(() {
+        choices = next;
+        widget.profile['choices'] = Map<String, int>.from(next);
+      });
+      await plan?.changeSubgroups(widget.profile);
+    } finally {
+      changingSubgroups = false;
+    }
+    await sync();
+  }
+
+  Future<void> showSubgroups() async {
+    final catalog = (widget.profile['subjects'] as List? ?? []);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: StatefulBuilder(
+          builder: (context, update) => ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.all(20),
+            children: [
+              const Text('Мои подгруппы'),
+              for (final item in catalog)
+                DropdownButtonFormField<int>(
+                  key: ValueKey('${item['name']}-${choices[item['name']]}'),
+                  initialValue: choices[item['name']] ?? 0,
+                  decoration: InputDecoration(
+                    labelText: item['name'] as String,
+                  ),
+                  items: [
+                    const DropdownMenuItem(value: 0, child: Text('Не выбрана')),
+                    for (var n = 1; n <= (item['groups'] as int); n++)
+                      DropdownMenuItem(value: n, child: Text('Подгруппа $n')),
+                  ],
+                  onChanged: (value) async {
+                    try {
+                      await chooseSubgroup(
+                        item['name'] as String,
+                        value == 0 ? null : value,
+                      );
+                      if (context.mounted) update(() {});
+                    } on Exception catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context)
+                            .showSnackBar(SnackBar(content: Text('$e')));
+                      }
+                    }
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -75,7 +161,11 @@ class _AccountPlannerState extends State<AccountPlannerPage>
     if (!mounted) return;
     final nav = Navigator.of(context), route = ModalRoute.of(context);
     nav.popUntil((r) => r == route || r.isFirst);
-    nav.pop(true);
+    if (widget.onSessionEnd != null) {
+      widget.onSessionEnd!('denied');
+    } else {
+      nav.pop('denied');
+    }
   }
 
   @override
@@ -92,7 +182,7 @@ class _AccountPlannerState extends State<AccountPlannerPage>
 
   Future<void> sync() async {
     final p = plan;
-    if (!mounted || p == null) return;
+    if (!mounted || p == null || changingSubgroups) return;
     if (syncing) {
       again = true;
       return;
@@ -224,6 +314,14 @@ class _AccountPlannerState extends State<AccountPlannerPage>
     }
     final snap = p.snapshot;
     final canReview = snap?.canReview ?? false;
+    final manualHomework = canReview
+        ? ManualHomeworkConfig(
+            api: widget.api,
+            groupId: group,
+            subjectGroupCounts: snap!.subjectGroupCounts,
+            onCreated: () => unawaited(sync()),
+          )
+        : null;
     final conflicts = p.conflicts.isNotEmpty;
     final message = conflicts
         ? 'Задача изменена на другом устройстве'
@@ -239,6 +337,12 @@ class _AccountPlannerState extends State<AccountPlannerPage>
       canReview: canReview,
       subjects: subjects,
       initialSubject: subject,
+      subjectGroupCounts: {
+        for (final s in (widget.profile['subjects'] as List? ?? []))
+          s['name'] as String: s['groups'] as int,
+      },
+      subjectChoices: choices,
+      onChooseSubgroup: chooseSubgroup,
     );
     void openMaterials(String subject) => Navigator.push<void>(
       context,
@@ -250,6 +354,14 @@ class _AccountPlannerState extends State<AccountPlannerPage>
         bottom: false,
         child: Column(
           children: [
+            if (canReview && (snap?.pendingReviewCount ?? 0) > 0)
+              ListTile(
+                leading: const Icon(Icons.fact_check_outlined),
+                title: Text('Нужно проверить: ${snap!.pendingReviewCount}'),
+                subtitle: const Text('Откройте события и уточнения'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: review,
+              ),
             if (message != null)
               Material(
                 color: Theme.of(context).colorScheme.surfaceContainer,
@@ -274,8 +386,15 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                     today: DateTime.now(),
                     plan: p,
                     onMaterials: openMaterials,
+                    manualHomework: manualHomework,
+                    onEmptySettings: () => setState(() => tab = 3),
+                    canManageSchedule: canReview,
                   ),
-                  DemoTasks(plan: p, onMaterials: openMaterials),
+                  DemoTasks(
+                    plan: p,
+                    onMaterials: openMaterials,
+                    manualHomework: manualHomework,
+                  ),
                   if (tab == 2) materials() else const SizedBox.shrink(),
                   SettingsPage(
                     pending: snap?.pendingReviewCount ?? 0,
@@ -286,8 +405,100 @@ class _AccountPlannerState extends State<AccountPlannerPage>
                       'admin' => 'Администратор',
                       _ => 'Студент',
                     },
-                    onAccount: () => Navigator.pop(context),
+                    onAccount: () async {
+                      final loggedOut = await Navigator.push<Object?>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => AccountDetailsPage(
+                            profile: widget.profile,
+                            api: widget.api,
+                          ),
+                        ),
+                      );
+                      if ((loggedOut == true || loggedOut == 'deleted') &&
+                          context.mounted) {
+                        if (widget.onSessionEnd != null) {
+                          widget.onSessionEnd!(
+                            loggedOut == 'deleted' ? 'deleted' : 'logout',
+                          );
+                        } else {
+                          Navigator.pop(context, 'logout');
+                        }
+                      } else if (loggedOut == false && context.mounted) {
+                        setState(() {});
+                      }
+                    },
                     onRefresh: sync,
+                    onInvite: widget.profile['invite_url'] is String
+                        ? () async {
+                            await Clipboard.setData(
+                              ClipboardData(
+                                text: widget.profile['invite_url'] as String,
+                              ),
+                            );
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Приглашение скопировано'),
+                                ),
+                              );
+                            }
+                          }
+                        : null,
+                    onScheduleImport: canReview
+                        ? () async {
+                            final changed = await Navigator.push<bool>(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => IcsImportPage(
+                                  api: widget.api,
+                                  groupId: group,
+                                ),
+                              ),
+                            );
+                            if (changed == true && mounted) {
+                              try {
+                                final fresh = await widget.api.account();
+                                if (!mounted) return;
+                                setState(() {
+                                  widget.profile.addAll(fresh);
+                                });
+                                await plan?.changeSubgroups(widget.profile);
+                                await sync();
+                              } on Exception catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(
+                                    context,
+                                  ).showSnackBar(SnackBar(content: Text('$e')));
+                                }
+                              }
+                            }
+                          }
+                        : null,
+                    onSubjectAliases: widget.profile['role'] == 'owner'
+                        ? () => Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => SubjectAliasesPage(
+                                api: widget.api,
+                                profile: widget.profile,
+                              ),
+                            ),
+                          )
+                        : null,
+                    onSubgroups:
+                        (widget.profile['subjects'] as List? ?? []).isNotEmpty
+                        ? showSubgroups
+                        : null,
+                    onTelegram: widget.profile['role'] == 'owner'
+                        ? () => Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  TelegramPage(api: widget.api, groupId: group),
+                            ),
+                          )
+                        : null,
                   ),
                 ],
               ),

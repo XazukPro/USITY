@@ -4,12 +4,15 @@ import 'dart:convert';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../data/usity_api.dart';
+import '../../data/offline_plan.dart';
 import '../../domain/group_setup.dart';
 import '../../theme/tokens.dart';
 import '../onboarding/owner_wizard.dart';
+import '../onboarding/intro_guide.dart';
 import '../schedule/account_planner_page.dart';
 import '../materials/live_materials.dart';
 
@@ -33,8 +36,18 @@ String? invitationToken(String text) {
 }
 
 class AccountPage extends StatefulWidget {
-  const AccountPage({super.key, required this.baseUrl});
+  const AccountPage({
+    super.key,
+    required this.baseUrl,
+    this.apiFactory,
+    this.plannerBuilder,
+  });
   final String baseUrl;
+  @visibleForTesting
+  final UsityApi Function(String token)? apiFactory;
+  @visibleForTesting
+  final Widget Function(UsityApi, Map<String, dynamic>, ValueChanged<String>)?
+  plannerBuilder;
   @override
   State<AccountPage> createState() => _AccountState();
 }
@@ -48,8 +61,10 @@ class _AccountState extends State<AccountPage> {
   StreamSubscription<Uri>? subscription;
   String get key => 'usity.session.${Uri.encodeComponent(widget.baseUrl)}';
   late UsityApi api;
+  UsityApi? plannerApi;
   Map<String, dynamic>? profile;
   bool sent = false, busy = true;
+  bool codeMayHaveBeenSent = false;
   String? problem;
   GroupSetup? draft;
 
@@ -57,11 +72,13 @@ class _AccountState extends State<AccountPage> {
   void initState() {
     super.initState();
     api = client('');
+    plannerApi = null;
     subscription = links.uriLinkStream.listen(readInvite, onError: (_) {});
     restore();
   }
 
   UsityApi client(String token) =>
+      widget.apiFactory?.call(token) ??
       UsityApi(baseUrl: widget.baseUrl, token: token);
   void readInvite(Uri uri) {
     if (mounted && invitationToken(uri.toString()) != null) {
@@ -118,8 +135,10 @@ class _AccountState extends State<AccountPage> {
     final accountId = profile?['user_id'] as String?;
     api.close();
     api = client('');
+    plannerApi = null;
     profile = null;
     sent = false;
+    codeMayHaveBeenSent = false;
     draft = null;
     code.clear();
     await storage.delete(key: key);
@@ -144,6 +163,27 @@ class _AccountState extends State<AccountPage> {
     if (mounted) setState(() => busy = false);
   }
 
+  void sessionEnded(String result) {
+    unawaited(
+      run(() async {
+        if (result == 'logout' || result == 'deleted') {
+          final user = profile?['user_id'] as String?;
+          final base = api.base;
+          await clear();
+          if (result == 'deleted' && user != null) {
+            await OfflinePlan.purge(base, user);
+          }
+        } else {
+          profile = null;
+          plannerApi = null;
+          if (mounted) setState(() {});
+          await storage.delete(key: '$key.profile');
+          profile = await loadProfile();
+        }
+      }),
+    );
+  }
+
   @override
   void dispose() {
     subscription?.cancel();
@@ -155,9 +195,15 @@ class _AccountState extends State<AccountPage> {
   }
 
   Future<void> send() async {
-    await api.requestCode(email.text.trim());
+    try {
+      await api.requestCode(email.text.trim());
+    } on ApiException catch (e) {
+      if (e.status == 0 && mounted) codeMayHaveBeenSent = true;
+      rethrow;
+    }
     if (mounted) {
       sent = true;
+      codeMayHaveBeenSent = false;
       code.clear();
     }
   }
@@ -176,10 +222,16 @@ class _AccountState extends State<AccountPage> {
     draft ??= await Navigator.push<GroupSetup>(
       context,
       MaterialPageRoute(
-        builder: (_) => OwnerWizard(today: DateTime.now(), server: true),
+        builder: (_) =>
+            OwnerWizard(today: DateTime.now(), server: true, api: api),
       ),
     );
-    if (!mounted || draft == null) return;
+    if (!mounted) return;
+    if (draft == null) {
+      // Reconcile an interrupted response: group creation may have committed.
+      profile = await loadProfile();
+      return;
+    }
     // A timed-out POST may have committed. Reconcile before retry.
     profile = await loadProfile();
     if (profile!['group_id'] == null) {
@@ -203,60 +255,27 @@ class _AccountState extends State<AccountPage> {
     invitation.clear();
   }
 
-  Future<void> choose() async {
-    final groups = Map<String, int>.from(profile!['choices'] as Map);
-    final result = await showModalBottomSheet<Map<String, int>>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: StatefulBuilder(
-          builder: (context, update) => ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.all(Metrics.space5),
-            children: [
-              const Text('Подгруппы по предметам', style: TypeScale.title),
-              for (final s in profile!['subjects'])
-                DropdownButtonFormField<int>(
-                  initialValue: groups[s['name']] ?? 0,
-                  decoration: InputDecoration(labelText: s['name'] as String),
-                  items: [
-                    const DropdownMenuItem(value: 0, child: Text('Пропустить')),
-                    for (var n = 1; n <= s['groups']; n++)
-                      DropdownMenuItem(value: n, child: Text('Подгруппа $n')),
-                  ],
-                  onChanged: (v) => update(() {
-                    if (v == 0) {
-                      groups.remove(s['name']);
-                    } else {
-                      groups[s['name'] as String] = v!;
-                    }
-                  }),
-                ),
-              const SizedBox(height: Metrics.space4),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, groups),
-                child: const Text('Сохранить'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (result != null && mounted) {
-      await api.chooseGroups(result);
-      profile = await loadProfile();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context), hasSession = api.token.isNotEmpty;
+    final intro = IntroPreference.maybeOf(context);
+    if (!busy && !hasSession && intro != null && !intro.completed) {
+      return IntroGuide(onFinish: intro.complete);
+    }
     Widget button(String label, Future<void> Function() action) => FilledButton(
       onPressed: busy ? null : () => run(action),
       child: Text(label),
     );
     final data = profile;
+    if (data != null && data['group_id'] != null) {
+      final scheduleApi = plannerApi ??= client(api.token);
+      return widget.plannerBuilder?.call(scheduleApi, data, sessionEnded) ??
+          AccountPlannerPage(
+            api: scheduleApi,
+            profile: data,
+            onSessionEnd: sessionEnded,
+          );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('USITY')),
       body: SafeArea(
@@ -275,6 +294,7 @@ class _AccountState extends State<AccountPage> {
                   enabled: !busy,
                   keyboardType: TextInputType.emailAddress,
                   autocorrect: false,
+                  onChanged: (_) => setState(() => codeMayHaveBeenSent = false),
                   decoration: const InputDecoration(
                     labelText: 'Электронная почта',
                     hintText: 'student@example.test',
@@ -296,6 +316,16 @@ class _AccountState extends State<AccountPage> {
               ],
               const SizedBox(height: Metrics.space4),
               button(sent ? 'Войти' : 'Получить код', sent ? verify : send),
+              if (!sent && codeMayHaveBeenSent)
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => setState(() {
+                          sent = true;
+                          problem = null;
+                        }),
+                  child: const Text('Письмо пришло — ввести код'),
+                ),
               if (sent) ...[
                 TextButton(
                   onPressed: busy ? null : () => run(send),
@@ -348,54 +378,9 @@ class _AccountState extends State<AccountPage> {
                 ),
                 const SizedBox(height: Metrics.space2),
                 button('Вступить в группу', join),
-              ] else ...[
-                Text(switch (data['role']) {
-                  'owner' => 'Староста',
-                  'admin' => 'Администратор',
-                  _ => 'Студент',
-                }, style: TypeScale.heading),
-                const SizedBox(height: Metrics.space3),
-                button('Открыть расписание', () async {
-                  final scheduleApi = client(api.token);
-                  final denied = await Navigator.push<bool>(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          AccountPlannerPage(api: scheduleApi, profile: data),
-                    ),
-                  );
-                  if (denied == true) {
-                    profile = null;
-                    await storage.delete(key: '$key.profile');
-                    profile = await loadProfile();
-                  }
-                }),
-                if (data['role'] == 'student' &&
-                    (data['subjects'] as List).isNotEmpty)
-                  TextButton(
-                    onPressed: busy ? null : () => run(choose),
-                    child: const Text('Выбрать подгруппы'),
-                  ),
-                if (data['invite_url'] case final String url)
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.copy),
-                    label: const Text('Скопировать приглашение'),
-                    onPressed: busy
-                        ? null
-                        : () => run(() async {
-                            await Clipboard.setData(ClipboardData(text: url));
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Приглашение скопировано'),
-                                ),
-                              );
-                            }
-                          }),
-                  ),
               ],
             ],
-            if (hasSession)
+            if (hasSession && data?['group_id'] == null)
               TextButton(
                 onPressed: busy
                     ? null

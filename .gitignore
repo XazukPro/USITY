@@ -25,3 +25,8 @@ ios/Pods/
 *.xcuserdata/
 .idea/
 .vscode/
+
+# Server-only deployment settings; never commit credentials.
+deploy/compose.env
+deploy/api.env
+deploy/bot.env

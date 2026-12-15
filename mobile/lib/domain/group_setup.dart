@@ -38,6 +38,20 @@ class SetupSlot {
   final int? subgroup;
 }
 
+class SetupTemplate {
+  const SetupTemplate({
+    required this.subjectId,
+    required this.kind,
+    required this.teacher,
+    required this.room,
+    this.subgroup,
+  });
+  final int subjectId;
+  final LessonKind kind;
+  final String teacher, room;
+  final int? subgroup;
+}
+
 /// Local wizard state. Occurrences are materialized only when the owner finishes.
 class GroupSetup {
   GroupSetup(DateTime today)
@@ -47,6 +61,7 @@ class GroupSetup {
   DateTime start, end;
   bool alternating = false, telegramDemoConnected = false;
   final subjects = <SetupSubject>[], slots = <SetupSlot>[];
+  final templates = <SetupTemplate>[];
   final code =
       'USITY-${Random.secure().nextInt(0x1000000).toRadixString(16).padLeft(6, '0').toUpperCase()}';
   String get invite => 'https://usity.example/join/$code';

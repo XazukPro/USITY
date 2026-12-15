@@ -1,11 +1,10 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/tokens.dart';
-import '../design/gallery.dart';
 import '../design/catalog_card.dart';
 import '../domain/day_plan.dart';
 import '../domain/group_setup.dart';
+import '../features/onboarding/intro_guide.dart';
 
 import 'package:flutter/services.dart';
 
@@ -46,6 +45,11 @@ class SettingsPage extends StatelessWidget {
     this.roleLabel,
     this.onAccount,
     this.onRefresh,
+    this.onTelegram,
+    this.onSubgroups,
+    this.onSubjectAliases,
+    this.onScheduleImport,
+    this.onInvite,
   });
   final VoidCallback? onReview, onExit;
   final DemoPlan? plan;
@@ -53,6 +57,11 @@ class SettingsPage extends StatelessWidget {
   final VoidCallback? onCreateGroup;
   final String? profileLabel, roleLabel;
   final VoidCallback? onAccount, onRefresh;
+  final VoidCallback? onTelegram;
+  final VoidCallback? onSubgroups;
+  final VoidCallback? onSubjectAliases;
+  final VoidCallback? onScheduleImport;
+  final VoidCallback? onInvite;
   final int pending;
 
   Future<void> _theme(BuildContext context, ThemePreference? pref) async {
@@ -142,6 +151,7 @@ class SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pref = context.dependOnInheritedWidgetOfExactType<ThemePreference>();
+    final intro = IntroPreference.maybeOf(context);
     final p = Palette.of(context);
     Widget group(List<Widget> rows) => Padding(
       padding: const EdgeInsets.only(bottom: Metrics.space3),
@@ -198,9 +208,11 @@ class SettingsPage extends StatelessWidget {
     );
     final isDemo = plan != null;
     Widget content() => ListView(
-      padding: const EdgeInsets.symmetric(
-        horizontal: Metrics.space5,
-        vertical: Metrics.space2,
+      padding: const EdgeInsets.fromLTRB(
+        Metrics.space5,
+        Metrics.space2,
+        Metrics.space5,
+        96,
       ),
       children: [
         Container(
@@ -249,9 +261,27 @@ class SettingsPage extends StatelessWidget {
         if (onAccount != null || onRefresh != null)
           group([
             if (onAccount != null)
-              row(Icons.person_outline, 'Аккаунт и подгруппы', tap: onAccount),
+              row(Icons.person_outline, 'Аккаунт', tap: onAccount),
+            if (onSubgroups != null)
+              row(Icons.group_outlined, 'Мои подгруппы', tap: onSubgroups),
             if (onRefresh != null)
               row(Icons.sync, 'Синхронизировать', tap: onRefresh),
+            if (onTelegram != null)
+              row(Icons.send_outlined, 'Telegram', tap: onTelegram),
+            if (onInvite != null)
+              row(Icons.link, 'Пригласить в группу', tap: onInvite),
+            if (onScheduleImport != null)
+              row(
+                Icons.upload_file_outlined,
+                'Импорт расписания',
+                tap: onScheduleImport,
+              ),
+            if (onSubjectAliases != null)
+              row(
+                Icons.edit_outlined,
+                'Названия предметов',
+                tap: onSubjectAliases,
+              ),
           ]),
         if (this.group case final owner?)
           group([
@@ -283,7 +313,7 @@ class SettingsPage extends StatelessWidget {
           group([
             row(
               Icons.fact_check_outlined,
-              'Проверка ДЗ',
+              'Проверка и журнал',
               value: '$pending',
               tap: onReview,
             ),
@@ -313,6 +343,23 @@ class SettingsPage extends StatelessWidget {
             value: themeLabels[pref?.mode ?? ThemeMode.system],
             tap: () => _theme(context, pref),
           ),
+          if (intro != null)
+            row(
+              Icons.menu_book_outlined,
+              'Знакомство с приложением',
+              value: intro.role?.label,
+              tap: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => IntroGuide(
+                    onFinish: (role) async {
+                      await intro.complete(role);
+                      if (context.mounted) Navigator.pop(context);
+                    },
+                  ),
+                ),
+              ),
+            ),
         ]),
         if (onExit != null)
           group([
@@ -326,17 +373,6 @@ class SettingsPage extends StatelessWidget {
         if (onCreateGroup != null)
           group([
             row(Icons.group_add_outlined, 'Демо старосты', tap: onCreateGroup),
-          ]),
-        if (kDebugMode)
-          group([
-            row(
-              Icons.palette_outlined,
-              'Галерея компонентов',
-              tap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => const DesignGallery()),
-              ),
-            ),
           ]),
       ],
     );

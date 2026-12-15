@@ -89,6 +89,26 @@ class TelegramInbox(Base):
     processed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
+class TelegramPhoto(Base):
+    __tablename__ = "telegram_photos"
+    chat_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    topic_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    message_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    group_id: Mapped[str] = mapped_column(ForeignKey("study_groups.id"), index=True)
+    file_id: Mapped[str] = mapped_column(String(512))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    blob_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    ocr_raw: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ocr_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    ocr_alternative: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ocr_alternative_model: Mapped[str | None] = mapped_column(
+        String(100), nullable=True
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    retry_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    failed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class IngestedEvent(Base):
     __tablename__ = "ingested_events"
     group_id: Mapped[str] = mapped_column(
@@ -126,6 +146,23 @@ class Draft(Base):
     decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
+class ActionEvent(Base):
+    __tablename__ = "action_events"
+    __table_args__ = (UniqueConstraint("group_id", "event_key"),)
+    id: Mapped[str] = mapped_column(String(100), primary_key=True, default=new_id)
+    group_id: Mapped[str] = mapped_column(ForeignKey("study_groups.id"), index=True)
+    draft_id: Mapped[str | None] = mapped_column(
+        ForeignKey("review_drafts.id"), nullable=True
+    )
+    event_key: Mapped[str] = mapped_column(String(200))
+    action: Mapped[str] = mapped_column(String(60))
+    details: Mapped[dict] = mapped_column(JSON)
+    actor: Mapped[str] = mapped_column(String(100), default="system")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+    checked_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
 class Assignment(Base):
     __tablename__ = "assignments"
     __table_args__ = (CheckConstraint("version >= 1"),)
@@ -135,6 +172,7 @@ class Assignment(Base):
     draft_id: Mapped[str] = mapped_column(ForeignKey("review_drafts.id"), unique=True)
     text: Mapped[str] = mapped_column(Text)
     version: Mapped[int] = mapped_column(Integer, default=1)
+    cancelled_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class AssignmentSubgroup(Base):

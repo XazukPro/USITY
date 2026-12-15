@@ -30,13 +30,25 @@ def run_material_proposal(bundle: EventBundle, llm: LlmProvider) -> AgentRun:
         for item in message.attachments
         if item.kind in _ALLOWED_KINDS
     }
+    if not attachments:
+        return AgentRun.not_found(
+            AGENT_ID, getattr(llm, "model_name", "unknown"), PROMPT_VERSION, None
+        )
     context = {
         "messages": [
             {
                 "id": item.id,
                 "text": item.text,
                 "ocr_text": item.ocr_corrected or item.ocr_raw or "",
-                "attachments": [attachment.id for attachment in item.attachments],
+                "attachments": [
+                    {
+                        "id": attachment.id,
+                        "kind": attachment.kind,
+                        "file_name": attachment.file_name,
+                        "url": attachment.url,
+                    }
+                    for attachment in item.attachments
+                ],
             }
             for item in bundle.messages
         ],
@@ -76,8 +88,18 @@ def run_material_proposal(bundle: EventBundle, llm: LlmProvider) -> AgentRun:
             or len(set(source_ids)) != len(source_ids)
             or not set(source_ids).issubset(bundle.message_ids)
             or attachment is None
-            or attachment.size_bytes is None
-            or not 0 < attachment.size_bytes <= MAX_FILE_BYTES
+            or (
+                attachment.kind != "link"
+                and (
+                    attachment.size_bytes is None
+                    or not 0 < attachment.size_bytes <= MAX_FILE_BYTES
+                )
+            )
+            or (attachment.kind == "link" and not attachment.url)
+            or not any(
+                message.id in source_ids and attachment in message.attachments
+                for message in bundle.messages
+            )
         ):
             raise ValueError("attachment or source is invalid")
         if item["category_id"] is not None and item["category_id"] not in category_ids:
@@ -94,15 +116,19 @@ def run_material_proposal(bundle: EventBundle, llm: LlmProvider) -> AgentRun:
             or not set(proposed_assignments).issubset(assignments)
         ):
             raise ValueError("assignments are invalid")
-        if not isinstance(item["reason"], str) or not item["reason"].strip():
+        if item["reason"] is not None and not isinstance(item["reason"], str):
             raise ValueError("reason is invalid")
+        reason = (item["reason"] or "").strip()
+        missing_reason = not reason
+        if missing_reason:
+            reason = "Материал из сообщения — требуется проверка."
         if type(item["uncertain"]) is not bool:
             raise ValueError("uncertainty is invalid")
         if (
             item["category_id"] is None
             or proposed_subjects is None
             or proposed_assignments is None
-        ) and not item["uncertain"]:
+        ) and not (item["uncertain"] or missing_reason):
             raise ValueError("unknown fields require uncertainty")
         proposals.append(
             AgentProposal(
@@ -115,8 +141,10 @@ def run_material_proposal(bundle: EventBundle, llm: LlmProvider) -> AgentRun:
                     "subject_ids": proposed_subjects,
                     "assignment_ids": proposed_assignments,
                 },
-                reason=item["reason"].strip(),
-                uncertainty=("model_uncertain",) if item["uncertain"] else (),
+                reason=reason,
+                uncertainty=("model_uncertain",)
+                if item["uncertain"] or missing_reason
+                else (),
             )
         )
     if not proposals:
@@ -131,4 +159,3 @@ def run_material_proposal(bundle: EventBundle, llm: LlmProvider) -> AgentRun:
         model_version=getattr(llm, "model_name", "unknown"),
         prompt_version=PROMPT_VERSION,
     )
-

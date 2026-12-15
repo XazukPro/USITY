@@ -21,7 +21,13 @@ enum _Filter {
 typedef _TimedCard = ({int minute, int order, Widget card});
 
 class DemoTasks extends StatefulWidget {
-  const DemoTasks({super.key, required this.plan, this.onMaterials});
+  const DemoTasks({
+    super.key,
+    required this.plan,
+    this.onMaterials,
+    this.manualHomework,
+  });
+  final ManualHomeworkConfig? manualHomework;
   final ValueChanged<String>? onMaterials;
   final DemoPlan plan;
   @override
@@ -86,6 +92,7 @@ class _TasksState extends State<DemoTasks> {
                     lesson: lesson,
                     plan: plan,
                     onMaterials: widget.onMaterials,
+                    manualHomework: widget.manualHomework,
                   ),
                 ),
               ),

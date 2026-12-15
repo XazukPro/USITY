@@ -19,11 +19,39 @@ class OfflinePlan extends DemoPlan {
   final VoidCallback onSaved;
   final ValueChanged<String> onError;
   ScheduleSnapshot? snapshot;
+  Map<String, int>? personalChoices;
   List<Map<String, dynamic>> conflicts = [];
   int pending = 0;
   int _read = 0;
   bool _closed = false;
   Future<void> _writes = Future.value();
+
+  static Future<void> purge(Uri base, String user) async {
+    final account = const Uuid().v5(
+      Namespace.url.value,
+      jsonEncode([base.toString(), user]),
+    );
+    await deleteDatabase('${await getDatabasesPath()}/usity-$account.db');
+  }
+
+  static String scopeFor(Map<String, dynamic> profile) {
+    final choices = Map<String, dynamic>.from(profile['choices'] as Map? ?? {});
+    final keys = choices.keys.toList()..sort();
+    return jsonEncode([
+      profile['group_id'],
+      profile['role'],
+      {for (final k in keys) k: choices[k]},
+    ]);
+  }
+
+  Future<void> changeSubgroups(Map<String, dynamic> profile) async {
+    await _writes;
+    schedule.scope = scopeFor(profile);
+    if (profile['role'] != 'student') {
+      personalChoices = Map<String, int>.from(profile['choices'] as Map? ?? {});
+    }
+    await reload();
+  }
 
   static Future<OfflinePlan> open(
     UsityApi api,
@@ -46,22 +74,29 @@ class OfflinePlan extends DemoPlan {
       },
     );
     final choices = Map<String, dynamic>.from(profile['choices'] as Map? ?? {});
-    final keys = choices.keys.toList()..sort();
-    final scope = jsonEncode([
-      group,
-      profile['role'],
-      {for (final k in keys) k: choices[k]},
-    ]);
-    return OfflinePlan(
+    final scope = scopeFor(profile);
+    final plan = OfflinePlan(
       TaskStore(db, user),
       ScheduleStore(db, scope, user, group),
       onSaved,
       onError,
     );
+    if (profile['role'] != 'student') {
+      plan.personalChoices = Map<String, int>.from(choices);
+    }
+    return plan;
   }
 
   @override
-  Iterable<LessonOccurrence> get visibleLessons => lessons;
+  Iterable<LessonOccurrence> get visibleLessons {
+    final selected = personalChoices;
+    if (selected == null || selected.isEmpty) return lessons;
+    return lessons.where(
+      (lesson) =>
+          lesson.subgroup == null ||
+          selected[lesson.subject]?.toString() == lesson.subgroup,
+    );
+  }
 
   @override
   bool done(HomeworkItem item) => item.completed;

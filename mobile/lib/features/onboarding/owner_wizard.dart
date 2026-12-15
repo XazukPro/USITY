@@ -4,15 +4,23 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../design/components.dart';
 import '../../design/lesson_appearance.dart';
+import '../../data/usity_api.dart';
 import '../../domain/day_plan.dart';
 import '../../domain/group_setup.dart';
 import '../../theme/tokens.dart';
+import '../schedule/ics_import_page.dart';
 import 'setup_forms.dart';
 
 class OwnerWizard extends StatefulWidget {
-  const OwnerWizard({super.key, required this.today, this.server = false});
+  const OwnerWizard({
+    super.key,
+    required this.today,
+    this.server = false,
+    this.api,
+  });
   final bool server;
   final DateTime today;
+  final UsityApi? api;
   @override
   State<OwnerWizard> createState() => _OwnerWizardState();
 }
@@ -91,13 +99,18 @@ class _OwnerWizardState extends State<OwnerWizard> {
     });
   }
 
-  Future<void> slot([SetupSlot? old]) async {
+  Future<void> slot([SetupSlot? old, SetupTemplate? template]) async {
     final result = await showModalBottomSheet<SetupSlot>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => SlotForm(setup: draft, weekday: weekday, original: old),
+      builder: (_) => SlotForm(
+        setup: draft,
+        weekday: weekday,
+        original: old,
+        template: template,
+      ),
     );
     if (result == null || !mounted) return;
     setState(() {
@@ -107,6 +120,64 @@ class _OwnerWizardState extends State<OwnerWizard> {
         draft.slots[draft.slots.indexOf(old)] = result;
       }
     });
+  }
+
+  Future<void> addTemplate() async {
+    final result = await showModalBottomSheet<SetupSlot>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) =>
+          SlotForm(setup: draft, weekday: weekday, templateOnly: true),
+    );
+    if (result == null || !mounted) return;
+    setState(
+      () => draft.templates.add(
+        SetupTemplate(
+          subjectId: result.subjectId,
+          kind: result.kind,
+          teacher: result.teacher,
+          room: result.room,
+          subgroup: result.subgroup,
+        ),
+      ),
+    );
+  }
+
+  Future<void> chooseTemplate() async {
+    final chosen = await showModalBottomSheet<SetupTemplate>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final template in draft.templates)
+              ListTile(
+                title: Text(draft.subject(template.subjectId).name),
+                subtitle: Text(
+                  '${template.kind.label} · ${template.teacher} · ${template.room}${template.subgroup == null ? '' : ' · Подгруппа ${template.subgroup}'}',
+                ),
+                onTap: () => Navigator.pop(context, template),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null && mounted) await slot(null, chosen);
+  }
+
+  Future<void> importSchedule() async {
+    final api = widget.api;
+    if (api == null || !valid) return;
+    final created = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => IcsImportPage(api: api, groupSetup: draft),
+      ),
+    );
+    if (created == true && mounted) Navigator.pop(context, draft);
   }
 
   Future<void> copy(String value) async {
@@ -208,6 +279,15 @@ class _OwnerWizardState extends State<OwnerWizard> {
             onSelectionChanged: (v) =>
                 setState(() => draft.alternating = v.single),
           ),
+          if (widget.server && widget.api != null) ...[
+            const SizedBox(height: Metrics.space5),
+            OutlinedButton.icon(
+              key: const Key('create-group-import'),
+              onPressed: valid ? importSchedule : null,
+              icon: const Icon(Icons.upload_file_outlined),
+              label: const Text('Импортировать расписание .ics'),
+            ),
+          ],
         ];
       case 1:
         return [
@@ -237,6 +317,30 @@ class _OwnerWizardState extends State<OwnerWizard> {
             icon: const Icon(Icons.add),
             label: const Text('Добавить предмет'),
           ),
+          if (draft.subjects.isNotEmpty) ...[
+            const SizedBox(height: Metrics.space4),
+            const Text('Заготовки пар', style: TypeScale.bodyStrong),
+            const Text(
+              'Создайте пары один раз, затем расставьте их в расписании.',
+            ),
+            for (final t in draft.templates)
+              ListTile(
+                title: Text(draft.subject(t.subjectId).name),
+                subtitle: Text(
+                  '${t.kind.label} · ${t.teacher} · ${t.room}${t.subgroup == null ? '' : ' · Подгруппа ${t.subgroup}'}',
+                ),
+                trailing: IconButton(
+                  tooltip: 'Удалить заготовку',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => setState(() => draft.templates.remove(t)),
+                ),
+              ),
+            OutlinedButton.icon(
+              onPressed: addTemplate,
+              icon: const Icon(Icons.add),
+              label: const Text('Создать заготовку пары'),
+            ),
+          ],
         ];
       case 2:
         final slots = draft.slots.where((s) => s.weekday == weekday).toList()
@@ -298,6 +402,12 @@ class _OwnerWizardState extends State<OwnerWizard> {
             icon: const Icon(Icons.add),
             label: const Text('Добавить пару'),
           ),
+          if (draft.templates.isNotEmpty)
+            OutlinedButton.icon(
+              onPressed: chooseTemplate,
+              icon: const Icon(Icons.playlist_add),
+              label: const Text('Добавить из заготовки'),
+            ),
           if (draft.slots.any((s) => draft.dates(s).isEmpty))
             Text(
               'Проверьте дни занятий: некоторые пары не попадают в семестр.',
@@ -460,7 +570,9 @@ class _OwnerWizardState extends State<OwnerWizard> {
                           }
                         },
                   child: Text(
-                    step == 2 && widget.server
+                    step == 0 && widget.server && widget.api != null
+                        ? 'Настроить вручную'
+                        : step == 2 && widget.server
                         ? 'Подтвердить расписание'
                         : step == 4
                         ? 'Готово'

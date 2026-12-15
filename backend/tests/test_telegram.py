@@ -49,6 +49,33 @@ def test_only_owner_issues_one_time_code_and_controls_topic(setup):
     ).json() == {"connected": False}
 
 
+def test_new_owner_can_claim_existing_topic_after_transfer(setup):
+    s = setup
+    with s["engine"].begin() as db:
+        db.execute(
+            update(Membership)
+            .where(Membership.user_id == s["users"]["admin"])
+            .values(role="owner")
+        )
+        db.execute(
+            TelegramIntegration.__table__.insert(),
+            {
+                "group_id": s["group"],
+                "chat_id": "-100123",
+                "topic_id": "42",
+                "owner_telegram_id": None,
+            },
+        )
+    path = f"/groups/{s['group']}/telegram/connect-code"
+    code = s["client"].post(path, headers=headers(s)).json()["code"]
+    with pytest.raises(ConnectionDenied):
+        connect_topic(s["engine"], code, "-100123", "43", "new-owner")
+    assert connect_topic(s["engine"], code, "-100123", "42", "new-owner") == s["group"]
+    with pytest.raises(ConnectionDenied):
+        disconnect_topic(s["engine"], "-100123", "42", "old-owner")
+    assert disconnect_topic(s["engine"], "-100123", "42", "new-owner")
+
+
 def test_only_connected_topic_is_batched_and_retries_are_idempotent(setup):
     s = setup
     with s["engine"].begin() as db:
@@ -93,10 +120,14 @@ def test_only_connected_topic_is_batched_and_retries_are_idempotent(setup):
     with Session(s["engine"]) as db:
         draft = db.get(Draft, result[0])
         assert [message["id"] for message in draft.source_context["messages"]] == [
-            10, 11
+            10,
+            11,
         ]
         assert draft.status == "pending"
-        assert db.scalar(select(TelegramInbox.text).where(TelegramInbox.message_id == 11)) == "решить 4 и 5"
+        assert (
+            db.scalar(select(TelegramInbox.text).where(TelegramInbox.message_id == 11))
+            == "решить 4 и 5"
+        )
     assert disconnect_topic(s["engine"], "-100123", "42", "tg-owner")
     assert not queue_text_message(s["engine"], "-100123", "42", 12, "новое", sent)
 

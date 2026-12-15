@@ -81,6 +81,7 @@ def test_upgrades_existing_groups_without_losing_data(database_url):
 def test_migration_accepts_existing_agent_column(database_url):
     import app.models  # noqa: F401
     from app.db import Base
+
     engine = make_engine(database_url)
     Base.metadata.create_all(engine)
     migrate(database_url)
@@ -113,6 +114,68 @@ def semester():
             for g in [None, 1, 2]
         ],
     }
+
+
+def test_group_created_atomically_from_ics_and_retry_is_idempotent(stand):
+    import base64
+    from copy import deepcopy
+
+    client, _, _ = stand
+    auth = login(stand, "ics-owner")
+    content = base64.b64encode(
+        (
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
+            "UID:test-course\r\nDTSTART;TZID=Europe/Moscow:20261201T083000\r\n"
+            "DTEND;TZID=Europe/Moscow:20261201T100500\r\nSUMMARY:Математика\r\n"
+            "RRULE:FREQ=WEEKLY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        ).encode()
+    ).decode()
+    assert (
+        client.post(
+            "/account/group-import/preview", json={"content": content}
+        ).status_code
+        == 401
+    )
+    preview = client.post(
+        "/account/group-import/preview", headers=auth, json={"content": content}
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["occurrence_count"] == 2
+    assert client.get("/account", headers=auth).json()["group_id"] is None
+    payload = {
+        "name": "Тестовая группа",
+        "start": "2026-09-01",
+        "end": "2027-01-31",
+        "alternating": True,
+        "import_id": "group-import-test",
+        "content": content,
+        "series": preview.json()["series"],
+    }
+    broken = deepcopy(payload)
+    broken["series"][0]["occurrences"][0]["end"] = broken["series"][0]["occurrences"][
+        0
+    ]["start"]
+    response = client.post("/account/group-import", headers=auth, json=broken)
+    assert response.status_code == 422, response.text
+    assert client.get("/account", headers=auth).json()["group_id"] is None
+    response = client.post("/account/group-import", headers=auth, json=payload)
+    assert response.status_code == 200, response.text
+    assert response.json()["created"] == 2
+    group_id = response.json()["group_id"]
+    assert (
+        client.post("/account/group-import", headers=auth, json=payload).json()
+        == response.json()
+    )
+    changed = deepcopy(payload)
+    changed["name"] = "Другие данные"
+    assert (
+        client.post("/account/group-import", headers=auth, json=changed).status_code
+        == 409
+    )
+    lessons = client.get(f"/groups/{group_id}/lessons", headers=auth)
+    assert lessons.status_code == 200 and len(lessons.json()) == 2
+    assert all(lesson["kind"] == "unspecified" for lesson in lessons.json())
+    assert client.get("/account", headers=auth).json()["role"] == "owner"
 
 
 def test_otp_consumption_throttle_expiry_and_logout(stand):
@@ -149,6 +212,173 @@ def test_otp_consumption_throttle_expiry_and_logout(stand):
         c.post("/auth/verify", json={"email": email, "code": inbox[email]}).status_code
         == 401
     )
+
+
+def test_subject_aliases_are_persisted_and_only_owner_can_edit(stand):
+    c, _, _ = stand
+    owner, student = login(stand, "owner"), login(stand, "student")
+    group = c.post("/account/group", headers=owner, json=semester()).json()
+    invite = group["invite_url"].split("/")[-1]
+    assert c.post("/account/join", headers=student, json={"invite": invite}).is_success
+    body = {"subject": "Алгебра", "aliases": ["алгебре", "алгебраическая математика"]}
+    assert (
+        c.put("/account/subject-aliases", headers=student, json=body).status_code == 403
+    )
+    assert c.put("/account/subject-aliases", headers=owner, json=body).is_success
+    assert (
+        c.get("/account", headers=owner).json()["subject_aliases"]["Алгебра"]
+        == body["aliases"]
+    )
+    assert (
+        c.get("/account", headers=student).json()["subject_aliases"]["Алгебра"]
+        == body["aliases"]
+    )
+
+
+def test_ownership_transfer_requires_member_and_revokes_old_owner(stand):
+    c, _, _ = stand
+    owner, student, outsider = [
+        login(stand, n) for n in ("owner", "student", "outside")
+    ]
+    group = c.post("/account/group", headers=owner, json=semester()).json()
+    invite = group["invite_url"].split("/")[-1]
+    assert c.post("/account/join", headers=student, json={"invite": invite}).is_success
+    student_id = c.get("/account", headers=student).json()["user_id"]
+    outsider_id = c.get("/account", headers=outsider).json()["user_id"]
+    path = "/account/transfer-ownership"
+    assert (
+        c.post(path, headers=student, json={"user_id": outsider_id}).status_code == 403
+    )
+    assert c.post(path, headers=owner, json={"user_id": outsider_id}).status_code == 422
+    assert c.post(path, headers=owner, json={"user_id": student_id}).is_success
+    assert c.get("/account", headers=owner).json()["role"] == "admin"
+    assert c.get("/account", headers=student).json()["role"] == "owner"
+    assert c.post(path, headers=owner, json={"user_id": student_id}).status_code == 403
+
+
+def test_delete_account_requires_owner_transfer_and_revokes_all_access(stand):
+    c, _, url = stand
+    owner, student = login(stand, "owner"), login(stand, "student")
+    group = c.post("/account/group", headers=owner, json=semester()).json()
+    invite = group["invite_url"].split("/")[-1]
+    assert c.post("/account/join", headers=student, json={"invite": invite}).is_success
+    assert c.delete("/account", headers=owner).status_code == 409
+    student_id = c.get("/account", headers=student).json()["user_id"]
+    assert c.put(
+        "/account/subgroups", headers=student, json={"choices": {"Алгебра": 1}}
+    ).is_success
+    assert c.delete("/account", headers=student).json() == {"deleted": True}
+    assert c.get("/account", headers=student).status_code == 401
+    with Session(make_engine(url)) as db:
+        from app.models import Account, Membership, SubjectChoice
+
+        assert db.get(Account, student_id) is None
+        assert db.get(Membership, student_id) is None
+        assert db.get(SubjectChoice, (student_id, "Алгебра")) is None
+    assert c.get("/account", headers=owner).json()["role"] == "owner"
+
+
+def test_account_delete_cleans_private_files_and_preserves_group_materials(stand):
+    from app.material_library import BlobCleanup, Material
+
+    c, _, url = stand
+    owner, student = login(stand, "owner"), login(stand, "student")
+    group = c.post("/account/group", headers=owner, json=semester()).json()
+    assert c.post(
+        "/account/join",
+        headers=student,
+        json={"invite": group["invite_url"].split("/")[-1]},
+    ).is_success
+    uid = c.get("/account", headers=student).json()["user_id"]
+    key = "a" * 32
+
+    class Storage:
+        removed = []
+
+        def delete(self, value):
+            self.removed.append(value)
+
+    store = Storage()
+    c.app.state.material_storage = store
+    with Session(make_engine(url)) as db:
+        common = {
+            "group_id": group["group_id"],
+            "creator": uid,
+            "status": "published",
+            "title": "Учебник",
+            "category": "Другое",
+            "subjects": [],
+        }
+        db.add(Material(id="b" * 32, scope="personal", blob_key=key, **common))
+        db.add(Material(id="c" * 32, scope="group", **common))
+        db.commit()
+    assert c.delete("/account", headers=student).json() == {"deleted": True}
+    assert store.removed == [key]
+    with Session(make_engine(url)) as db:
+        assert db.get(Material, "b" * 32) is None
+        assert db.get(Material, "c" * 32).creator == "deleted"
+        assert db.get(BlobCleanup, key) is None
+
+
+def test_admin_can_move_lesson_without_replacing_id(stand):
+    c, _, _ = stand
+    owner, student = login(stand, "owner"), login(stand, "student")
+    group = c.post("/account/group", headers=owner, json=semester()).json()
+    invite = group["invite_url"].split("/")[-1]
+    assert c.post("/account/join", headers=student, json={"invite": invite}).is_success
+    path = f"/groups/{group['group_id']}/lessons"
+    lesson = c.get(path, headers=owner).json()[0]
+    start = datetime.fromisoformat(lesson["starts_at"].replace("Z", "+00:00"))
+    end = datetime.fromisoformat(lesson["ends_at"].replace("Z", "+00:00"))
+    body = {
+        "expected_starts_at": lesson["starts_at"],
+        "expected_ends_at": lesson["ends_at"],
+        "starts_at": (start + timedelta(hours=1)).isoformat(),
+        "ends_at": (end + timedelta(hours=1)).isoformat(),
+        "teacher": "Новый преподаватель",
+        "location": "404",
+    }
+    url = f"{path}/{lesson['id']}"
+    assert c.put(url, headers=student, json=body).status_code == 403
+    changed = c.put(url, headers=owner, json=body)
+    assert changed.status_code == 200 and changed.json()["id"] == lesson["id"]
+    assert c.put(url, headers=owner, json=body).status_code == 409
+
+
+def test_batch_lesson_changes_are_atomic_and_admin_only(stand):
+    c, _, _ = stand
+    owner, student = login(stand, "owner"), login(stand, "student")
+    group = c.post("/account/group", headers=owner, json=semester()).json()
+    assert c.post(
+        "/account/join",
+        headers=student,
+        json={"invite": group["invite_url"].split("/")[-1]},
+    ).is_success
+    path = f"/groups/{group['group_id']}"
+    original = c.get(path + "/lessons", headers=owner).json()[:2]
+    items = []
+    for row in original:
+        start = datetime.fromisoformat(row["starts_at"].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(row["ends_at"].replace("Z", "+00:00"))
+        items.append(
+            {
+                "id": row["id"],
+                "expected_starts_at": row["starts_at"],
+                "expected_ends_at": row["ends_at"],
+                "starts_at": (start + timedelta(hours=1)).isoformat(),
+                "ends_at": (end + timedelta(hours=1)).isoformat(),
+                "teacher": "Пример",
+                "location": "404",
+            }
+        )
+    url = path + "/schedule/batch"
+    assert c.put(url, headers=student, json={"lessons": items}).status_code == 403
+    bad = [dict(item) for item in items]
+    bad[1]["expected_starts_at"] = "2020-01-01T00:00:00Z"
+    assert c.put(url, headers=owner, json={"lessons": bad}).status_code == 409
+    assert c.get(path + "/lessons", headers=owner).json()[:2] == original
+    assert c.put(url, headers=owner, json={"lessons": items}).json() == {"updated": 2}
+    assert c.put(url, headers=owner, json={"lessons": items}).status_code == 409
 
 
 def test_atomic_group_join_and_subgroup_isolation(stand):

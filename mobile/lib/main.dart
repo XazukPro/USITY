@@ -17,6 +17,7 @@ import 'features/schedule/demo_tasks.dart';
 import 'features/materials/materials_page.dart';
 import 'domain/group_setup.dart';
 import 'features/onboarding/owner_wizard.dart';
+import 'features/onboarding/intro_guide.dart';
 import 'features/account/account_page.dart';
 
 Future<void> main() async {
@@ -40,6 +41,26 @@ class UsityApp extends StatefulWidget {
 
 class _UsityAppState extends State<UsityApp> {
   bool demoOpen = true;
+  late bool introCompleted =
+      widget.preferences?.getBool('intro.completed') ?? false;
+  late GuideRole? introRole = GuideRole.values
+      .where((role) => role.name == widget.preferences?.getString('intro.role'))
+      .firstOrNull;
+
+  Future<void> completeIntro(GuideRole role) async {
+    final prefs = widget.preferences;
+    if (prefs != null) {
+      await prefs.setString('intro.role', role.name);
+      await prefs.setBool('intro.completed', true);
+    }
+    if (mounted) {
+      setState(() {
+        introRole = role;
+        introCompleted = true;
+      });
+    }
+  }
+
   late bool notifications =
       widget.preferences?.getBool('demo.notifications') ?? true;
   late final api = UsityApi(
@@ -66,18 +87,23 @@ class _UsityAppState extends State<UsityApp> {
       themeMode: mode,
       theme: usityTheme(Brightness.light),
       darkTheme: usityTheme(Brightness.dark),
-      builder: (_, child) => ThemePreference(
-        mode: mode,
-        notifications: notifications,
-        setNotifications: (value) {
-          setState(() => notifications = value);
-          widget.preferences?.setBool('demo.notifications', value);
-        },
-        select: (value) {
-          setState(() => mode = value);
-          widget.preferences?.setString('themeMode', value.name);
-        },
-        child: child!,
+      builder: (_, child) => IntroPreference(
+        completed: introCompleted,
+        role: introRole,
+        complete: completeIntro,
+        child: ThemePreference(
+          mode: mode,
+          notifications: notifications,
+          setNotifications: (value) {
+            setState(() => notifications = value);
+            widget.preferences?.setBool('demo.notifications', value);
+          },
+          select: (value) {
+            setState(() => mode = value);
+            widget.preferences?.setString('themeMode', value.name);
+          },
+          child: child!,
+        ),
       ),
       home:
           kDebugMode &&
